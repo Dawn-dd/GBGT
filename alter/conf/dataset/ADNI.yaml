@@ -1,0 +1,11 @@
+name: adni
+batch_size: 16
+test_batch_size: 16
+val_batch_size: 16
+train_set: 0.7
+val_set: 0.1
+path: ADNI_Multiclass.npy  # 指向ADNI数据文件的路径
+stratified: True
+drop_last: True
+node_sz: 90  # ADNI数据集的节点数
+num_classes: 4

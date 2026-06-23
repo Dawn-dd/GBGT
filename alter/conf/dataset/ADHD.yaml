@@ -1,0 +1,10 @@
+name: adhd
+batch_size: 8  # 较小的批次大小以适应较大的节点数
+test_batch_size: 8
+val_batch_size: 8
+train_set: 0.7
+val_set: 0.1
+path: ADHD.npy  # 指向ADHD数据文件的路径
+stratified: True
+drop_last: True
+node_sz: 190  # ADHD数据集的节点数

@@ -4,5 +4,7 @@
 *.pth
 *.pkl
 data/
-dataset/
 __pycache__/
+outputs/
+result/
+wandb/

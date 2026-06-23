@@ -1,11 +1,8 @@
-# ALTER
+# GBGT
 
 ## Abstract
 
-Understanding communication and information processing among brain regions of interest (ROIs) is highly dependent on long-range connectivity, which plays a crucial role in facilitating diverse functional neural integration across the entire brain. However, previous studies generally focused on the short-range dependencies within brain networks while neglecting the long-range dependencies, limiting an integrated understanding of brain-wide communication. To address this limitation, we propose Adaptive Long-range aware TransformER (ALTER), a brain graph transformer to capture long-range dependencies between brain ROIs utilizing biased random walk. Specifically, we present a novel long-range aware strategy to explicitly capture long-range dependencies between brain ROIs. By guiding the walker towards the next hop with higher correlation value, our strategy simulates the real-world brain-wide communication. Furthermore, by employing the transformer framework, ALERT adaptively integrates both short- and long-range dependencies between brain ROIs, enabling an integrated understanding of multi-level communication across the entire brain. Extensive experiments on ABIDE and ADNI datasets demonstrate that ALTER consistently outperforms generalized state-of-the-art graph learning methods (including SAN, Graphormer, GraphTrans, and LRGNN) and other graph learning based brain network analysis methods (including FBNETGEN, BrainNetGNN, BrainGNN, and BrainNETTF) in neurological disease diagnosis.
-Cases of long-range dependencies are also presented to further illustrate the effectiveness of ALTER.
-
-![teaser](https://anonymous.4open.science/r/ALTER-72B0/figure/figure1.jpg)
+---
 
 ## Dependencies
 
@@ -22,34 +19,44 @@ Cases of long-range dependencies are also presented to further illustrate the ef
 ## Installation
 
 ```html
-conda create --name alter python=3.9
-conda install pytorch torchvision torchaudio cudatoolkit=11.3 -c pytorch
-conda install -c conda-forge wandb
+conda create --name alter python=3.9 conda install pytorch torchvision
+torchaudio cudatoolkit=11.3 -c pytorch conda install -c conda-forge wandb
 ```
 
 ## Usage
 
 - Run the following command to train the model.
+
 ```html
-python -m alter model=lrbgt dataset=ABIDE
-
-python -m alter model=cwnt dataset=ABIDE_complex
-
-python -m alter model=gbgt dataset=ABIDE
-python -m alter model=gbgt_abide_granular dataset=ABIDE
-
-no granule baseline:
-WANDB_MODE=disabled python -m alter model=gbgt_no_granule dataset=ABIDE
-
-static granule:
+python -m alter model=lrbgt dataset=ABIDE python -m alter model=cwnt
+dataset=ABIDE_complex python -m alter model=gbgt dataset=ABIDE python -m alter
+model=gbgt_abide_granular dataset=ABIDE no granule baseline: WANDB_MODE=disabled
+python -m alter model=gbgt_no_granule dataset=ABIDE static granule:
 WANDB_MODE=disabled python -m alter model=gbgt_static_granule dataset=ABIDE
-
-dynamic granule:
+hypergranular disease-token readout: WANDB_MODE=disabled python -m alter
+model=gbgt_hypergranular_readout dataset=ABIDE dynamic granule:
 WANDB_MODE=disabled python -m alter model=gbgt_dynamic dataset=ABIDE
-（ABIDE）seed: 789
-（ADHD）seed: 42
+（ABIDE）seed: 789 （ADHD）seed: 42 export WANDB_MODE=disabled export
+WANDB_MODE=run export HYDRA_FULL_ERROR=1
+```
 
+## GBGT Hypergranular Readout
 
-export WANDB_MODE=disabled
-export WANDB_MODE=run
-export HYDRA_FULL_ERROR=1
+The `gbgt_hypergranular_readout` configuration enables the first-stage
+granule-level disease-token readout without changing the main GBGT encoder,
+data loader, or training flow.
+
+Key settings:
+
+- `pooling: [false, false]`
+- `pooling_strategy: disease_token`
+- `use_cross_attention: true`
+- `use_lim_dual_attention: true`
+- `use_granular: true`
+- `use_granule_reg: true`
+- `intra_loss_weight: 0.01`
+- `inter_loss_weight: 0.01`
+
+This readout first aggregates node features into granule tokens, then uses a
+learnable disease token as the query for cross-attention over non-empty
+granules. Empty granules are masked out before attention.
