@@ -1,0 +1,15 @@
+name: BrainNetworkBallTransformer
+sizes: [360, 100]
+pooling: [false, true]
+
+pos_encoding: identity
+pos_embed_dim: 32
+
+# 建议这里显式给个默认值
+use_granular: false
+granule_cache_path: ""
+granular_walk_length: 8
+
+orthogonal: true
+freeze_center: true
+project_assignment: true

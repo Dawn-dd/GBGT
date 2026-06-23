@@ -1,0 +1,85 @@
+name: BrainNetworkBallTransformer
+
+# 网络结构
+sizes: [360, 100]
+pooling: [false, true]
+
+# 位置编码
+pos_encoding: granule
+granular_walk_length: 8
+pos_embed_dim: 32
+
+# 粒球配置
+use_granular: true
+granule_cache_path: ABIDE_granules.npy
+
+use_lim_dual_attention: true
+use_sign_rd: true
+use_feedback: true
+
+# Sign-RD 参数
+rd_threshold: 0.3
+lim_nhead: 4
+lim_dropout: 0.1
+
+# DEC 聚类配置
+orthogonal: true
+freeze_center: true
+project_assignment: true
+
+# === 新增改进配置 ===
+
+# Step 2: 维度压缩瓶颈
+dim_reduction_dim: 32
+head_dropout: 0.3
+
+# Step 3: 残差分类头
+use_residual_head: false
+
+# Step 4: 多位置编码融合 (identity + rrwp + granular)
+use_multi_pe: false
+
+# Step 5: 粒球感知正则化损失
+use_granule_reg: false
+intra_loss_weight: 0.01
+inter_loss_weight: 0.01
+
+# Step 6: PMA 池化
+use_pma: false
+
+# Step 7: 稀疏注意力 (粒球邻域)
+use_sparse_attention: false
+sparse_neighbor_threshold: 0.3
+
+# 动态粒球构造 (无需预计算文件, GPU谱二分法)
+use_dynamic_granules: false
+dyn_homogeneity_threshold: 0.7
+dyn_max_split_depth: 3
+dyn_min_granule_size: 5
+dyn_corr_threshold: 0.3
+dyn_cache_on_gpu: true
+
+# Step 8: 可微粒球精炼 (Gumbel-Softmax)
+use_soft_granules: false
+max_granules: 30
+soft_granule_hidden: 64
+gumbel_tau_init: 1.0
+granule_reg_weight: 0.1
+
+# ===== NEW: 颗粒感知池化配置 =====
+# pooling_strategy 选项:
+#   - "flatten": 原始展平池化 (参数量大, 丢失颗粒结构)
+#   - "mean": 全局平均池化
+#   - "max": 全局最大池化
+#   - "attention": 注意力加权池化
+#   - "granule_aware": 颗粒感知层级池化 (推荐!)
+#   - "dual_stream": 双流池化 (节点流 + 颗粒流)
+
+pooling_strategy: granule_aware  # 使用颗粒感知池化
+pooling_output_dim: 128  # 池化后的图级别特征维度
+
+# 优点:
+# 1. 保留颗粒结构信息
+# 2. 参数量小 (128 vs 3200 for flatten)
+# 3. 可解释性强 (可以看哪些颗粒对分类重要)
+# 4. 置换不变性

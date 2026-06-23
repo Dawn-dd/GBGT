@@ -1,0 +1,55 @@
+name: BrainNetworkBallTransformer
+
+# 网络结构 — 两层: 200→100 (池化层才有意义)
+sizes: [200, 100]
+pooling: [false, true]
+
+# 位置编码
+pos_encoding: granule
+granular_walk_length: 8
+pos_embed_dim: 32
+
+# 动态粒球构造 (GPU BFS + 时序同质性)
+use_granular: true
+granule_cache_path: ""
+use_dynamic_granules: true
+dyn_homogeneity_threshold: 0.7
+dyn_max_split_depth: 3
+dyn_min_granule_size: 5
+dyn_corr_threshold: 0.3
+dyn_cache_on_gpu: true
+dyn_method: bfs
+dyn_use_timeseries: true
+
+# 跨层级交叉注意力 + 门控融合
+use_lim_dual_attention: true
+use_cross_attention: true
+lim_nhead: 4
+lim_dropout: 0.1
+
+# DEC 聚类
+orthogonal: true
+freeze_center: true
+project_assignment: true
+
+# 粒球正则化
+use_granule_reg: true
+intra_loss_weight: 0.01
+inter_loss_weight: 0.01
+
+# 分类头 - 使用全局平均池化
+dim_reduction_dim: 32
+head_dropout: 0.3
+use_residual_head: false
+pooling_strategy: mean  # 新增：使用全局平均池化 (options: flatten, mean, max, sum, attention)
+
+# 未启用
+use_sign_rd: false
+use_feedback: false
+rd_threshold: 0.3
+use_multi_pe: false
+use_pma: false
+use_sparse_attention: false
+sparse_neighbor_threshold: 0.3
+use_soft_granules: false
+max_granules: 30

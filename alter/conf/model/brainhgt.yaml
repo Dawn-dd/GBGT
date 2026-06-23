@@ -1,0 +1,15 @@
+name: BrainHGT
+
+# Model architecture
+dim_hidden: 128
+num_heads: 4
+num_layers: 2
+dropout: 0.3
+dim_feedforward: 256
+
+# Clustering
+num_communities: 17
+encoder_hidden_dim: 64
+
+# DICE prior path (for 200 ROIs)
+dice_path: alter/models/BrainHGT/dice/DICE_CPAC200_&_Yeo-17-liberal_res-1x1x1.csv

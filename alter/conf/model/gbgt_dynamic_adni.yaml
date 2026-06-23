@@ -1,0 +1,50 @@
+name: BrainNetworkBallTransformer
+
+# 网络结构 (缩小以适配ADNI小数据集)
+sizes: [90, 30]
+pooling: [false, true]
+
+# 位置编码
+pos_encoding: granule
+granular_walk_length: 8
+pos_embed_dim: 16
+
+# 动态粒球
+use_granular: true
+granule_cache_path: ""
+use_dynamic_granules: true
+dyn_homogeneity_threshold: 0.7
+dyn_max_split_depth: 3
+dyn_min_granule_size: 5
+dyn_corr_threshold: 0.3
+dyn_cache_on_gpu: true
+
+# 双层注意力
+use_lim_dual_attention: true
+use_sign_rd: true
+use_feedback: true
+rd_threshold: 0.3
+lim_nhead: 2
+lim_dropout: 0.3
+
+# DEC 聚类
+orthogonal: true
+freeze_center: true
+project_assignment: true
+
+# 分类头 (更强正则化)
+dim_reduction_dim: 16
+head_dropout: 0.5
+use_residual_head: false
+
+# 粒球正则化
+use_granule_reg: true
+intra_loss_weight: 0.01
+inter_loss_weight: 0.01
+
+# 关闭其他高级特性 (小数据集不需要)
+use_multi_pe: false
+use_pma: false
+use_sparse_attention: false
+use_soft_granules: false
+max_granules: 30

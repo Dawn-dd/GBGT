@@ -1,0 +1,8 @@
+*.npy
+*.npz
+*.pt
+*.pth
+*.pkl
+data/
+dataset/
+__pycache__/

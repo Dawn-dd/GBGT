@@ -1,0 +1,26 @@
+name: BrainNetworkBallTransformer
+
+# 无粒球基线
+sizes: [200, 100]
+pooling: [false, true]
+
+pos_encoding: identity
+pos_embed_dim: 32
+
+use_granular: false
+use_lim_dual_attention: false
+granule_cache_path: ""
+
+orthogonal: true
+freeze_center: true
+project_assignment: true
+
+dim_reduction_dim: 32
+head_dropout: 0.3
+use_residual_head: false
+use_multi_pe: false
+use_granule_reg: false
+use_pma: false
+use_sparse_attention: false
+use_soft_granules: false
+use_dynamic_granules: false
