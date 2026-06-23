@@ -309,7 +309,7 @@ class BrainNetworkBallTransformer(BaseModel):
 
         # === Step 3: Graph-level pooling strategy ===
         self.pooling_strategy = getattr(config.model, "pooling_strategy", "flatten")
-        # Options: "flatten", "mean", "max", "sum", "attention", "granule_aware", "dual_stream"
+        # Options: "flatten", "mean", "max", "sum", "attention", "granule_aware", "dual_stream", "disease_token"
 
         if self.pooling_strategy == "flatten":
             # Original flatten pooling
@@ -321,7 +321,7 @@ class BrainNetworkBallTransformer(BaseModel):
             # Attention-based pooling
             self.attn_pooling = nn.Linear(dim_reduction_dim, 1)
             fc_input_dim = dim_reduction_dim
-        elif self.pooling_strategy in ["granule_aware", "dual_stream"]:
+        elif self.pooling_strategy in ["granule_aware", "dual_stream", "disease_token"]:
             # NEW: Granule-aware hierarchical pooling
             pooling_output_dim = getattr(config.model, "pooling_output_dim", 128)
             self.granule_pooling = HybridPooling(
@@ -531,7 +531,7 @@ class BrainNetworkBallTransformer(BaseModel):
             attn_weights = F.softmax(attn_weights, dim=1)  # (B, N, 1)
             graph_feature = (node_feature * attn_weights).sum(dim=1)  # (B, dim_reduction_dim)
             pooling_weights = attn_weights
-        elif self.pooling_strategy in ["granule_aware", "dual_stream"]:
+        elif self.pooling_strategy in ["granule_aware", "dual_stream", "disease_token"]:
             # NEW: Granule-aware hierarchical pooling
             # Note: After encoder layers with pooling, node count may have changed
             # So we pass None for granule_mask to use fallback (treat all nodes as one granule)

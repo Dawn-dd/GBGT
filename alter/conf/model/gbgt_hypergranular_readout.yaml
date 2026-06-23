@@ -1,0 +1,70 @@
+name: BrainNetworkBallTransformer
+
+# Network structure
+sizes: [360, 100]
+pooling: [false, false]
+
+# Positional encoding
+pos_encoding: granule
+granular_walk_length: 8
+pos_embed_dim: 32
+
+# Granule configuration
+use_granular: true
+granule_cache_path: ABIDE_granules.npy
+
+use_lim_dual_attention: true
+use_cross_attention: true
+use_sign_rd: true
+use_feedback: true
+
+# Sign-RD parameters
+rd_threshold: 0.3
+lim_nhead: 4
+lim_dropout: 0.1
+
+# DEC clustering configuration
+orthogonal: true
+freeze_center: true
+project_assignment: true
+
+# Step 2: dimension reduction bottleneck
+dim_reduction_dim: 32
+head_dropout: 0.3
+
+# Step 3: residual classifier head
+use_residual_head: false
+
+# Step 4: multi-position encoding fusion (identity + rrwp + granular)
+use_multi_pe: false
+
+# Step 5: granule-aware regularization
+use_granule_reg: true
+intra_loss_weight: 0.01
+inter_loss_weight: 0.01
+
+# Step 6: PMA pooling
+use_pma: false
+
+# Step 7: sparse attention (granule neighborhood)
+use_sparse_attention: false
+sparse_neighbor_threshold: 0.3
+
+# Dynamic granule construction
+use_dynamic_granules: false
+dyn_homogeneity_threshold: 0.7
+dyn_max_split_depth: 3
+dyn_min_granule_size: 5
+dyn_corr_threshold: 0.3
+dyn_cache_on_gpu: true
+
+# Step 8: differentiable granule refinement (Gumbel-Softmax)
+use_soft_granules: false
+max_granules: 30
+soft_granule_hidden: 64
+gumbel_tau_init: 1.0
+granule_reg_weight: 0.1
+
+# Granule-level disease-token readout
+pooling_strategy: disease_token
+pooling_output_dim: 128

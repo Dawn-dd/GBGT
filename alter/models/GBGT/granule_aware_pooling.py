@@ -13,6 +13,19 @@ import torch.nn.functional as F
 from typing import Optional, Tuple
 
 
+def _assert_granule_shapes(node_features: torch.Tensor,
+                           granule_mask: torch.Tensor,
+                           granule_counts: torch.Tensor) -> None:
+    assert node_features.dim() == 3, "node_features must have shape (B, N, C)"
+    assert granule_mask.dim() == 3, "granule_mask must have shape (B, M, N)"
+    assert granule_mask.shape[-1] == node_features.shape[1], (
+        "granule_mask.shape[-1] must match node_features.shape[1]"
+    )
+    assert granule_counts.shape[:2] == granule_mask.shape[:2], (
+        "granule_counts.shape[:2] must match granule_mask.shape[:2]"
+    )
+
+
 class GranuleAwarePooling(nn.Module):
     """
     Granule-aware hierarchical pooling.
@@ -58,6 +71,7 @@ class GranuleAwarePooling(nn.Module):
             graph_feature: (B, granule_dim) - graph-level representation
             granule_weights: (B, M, 1) - attention weights for interpretability
         """
+        _assert_granule_shapes(node_features, granule_mask, granule_counts)
         B, N, C = node_features.shape
         M = granule_mask.shape[1]
 
@@ -130,7 +144,6 @@ class DualStreamPooling(nn.Module):
         )
 
         self.fusion_proj = nn.Sequential(
-            nn.Linear(stream_dim * 2, stream_dim),
             nn.LayerNorm(stream_dim),
             nn.ReLU()
         )
@@ -148,6 +161,7 @@ class DualStreamPooling(nn.Module):
             graph_feature: (B, stream_dim) - fused graph representation
             granule_weights: (B, M, 1) - granule attention weights
         """
+        _assert_granule_shapes(node_features, granule_mask, granule_counts)
         B, N, C = node_features.shape
 
         # Node stream: global average pooling
@@ -173,10 +187,102 @@ class DualStreamPooling(nn.Module):
         # Gated fusion: adaptively weight the two streams
         fused = gate * node_stream_feat + (1 - gate) * granule_stream_feat  # (B, stream_dim)
 
-        # Final projection (only use fused, not concatenating again)
-        graph_feature = self.fusion_proj(combined)  # (B, stream_dim)
+        # Final projection uses the gated fusion path.
+        graph_feature = self.fusion_proj(fused)  # (B, stream_dim)
 
         return graph_feature, attn_weights
+
+
+class DiseaseTokenGranulePooling(nn.Module):
+    """
+    Disease-token readout over granule tokens.
+
+    Flow:
+        Node features (B, N, C)
+        -> Intra-granule pooling
+        -> Granule tokens (B, M, output_dim)
+        -> Disease token cross-attention over non-empty granules
+        -> Graph feature (B, output_dim)
+    """
+
+    def __init__(self, node_dim: int, output_dim: int = 128,
+                 num_heads: int = 4, dropout: float = 0.3):
+        super().__init__()
+        self.node_dim = node_dim
+        self.output_dim = output_dim
+
+        self.node_to_granule = nn.Sequential(
+            nn.Linear(node_dim, output_dim),
+            nn.LayerNorm(output_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout)
+        )
+
+        possible_heads = [num_heads, 4, 2, 1]
+        attn_heads = 1
+        for h in possible_heads:
+            if h > 0 and output_dim % h == 0:
+                attn_heads = h
+                break
+
+        self.disease_token = nn.Parameter(torch.zeros(1, 1, output_dim))
+        nn.init.normal_(self.disease_token, std=0.02)
+
+        self.cross_attention = nn.MultiheadAttention(
+            embed_dim=output_dim,
+            num_heads=attn_heads,
+            dropout=dropout,
+            batch_first=True
+        )
+        self.output_norm = nn.LayerNorm(output_dim)
+        self.output_dropout = nn.Dropout(dropout)
+
+    def forward(self, node_features: torch.Tensor,
+                granule_mask: torch.Tensor,
+                granule_counts: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Args:
+            node_features: (B, N, node_dim)
+            granule_mask: (B, M, N)
+            granule_counts: (B, M)
+
+        Returns:
+            graph_feature: (B, output_dim)
+            granule_weights: (B, M, 1)
+        """
+        _assert_granule_shapes(node_features, granule_mask, granule_counts)
+        B, N, C = node_features.shape
+
+        node_transformed = self.node_to_granule(node_features)  # (B, N, output_dim)
+        granule_mask = granule_mask.to(dtype=node_transformed.dtype)
+        granule_tokens = torch.bmm(granule_mask, node_transformed)  # (B, M, output_dim)
+        counts_safe = granule_counts.unsqueeze(-1).clamp(min=1)
+        granule_tokens = granule_tokens / counts_safe
+
+        valid_granules = granule_counts > 0  # (B, M)
+        empty_graphs = ~valid_granules.any(dim=1)
+        if empty_graphs.any():
+            valid_granules = valid_granules.clone()
+            granule_tokens = granule_tokens.clone()
+            valid_granules[empty_graphs, 0] = True
+            granule_tokens[empty_graphs, 0] = 0
+
+        disease_query = self.disease_token.expand(B, -1, -1)  # (B, 1, output_dim)
+        attn_output, attn_weights = self.cross_attention(
+            query=disease_query,
+            key=granule_tokens,
+            value=granule_tokens,
+            key_padding_mask=~valid_granules,
+            need_weights=True,
+            average_attn_weights=True
+        )
+
+        graph_feature = self.output_norm(
+            disease_query.squeeze(1) + self.output_dropout(attn_output.squeeze(1))
+        )  # (B, output_dim)
+        granule_weights = attn_weights.transpose(1, 2)  # (B, M, 1)
+
+        return graph_feature, granule_weights
 
 
 class HybridPooling(nn.Module):
@@ -192,7 +298,7 @@ class HybridPooling(nn.Module):
         Args:
             node_dim: dimension of node features
             output_dim: dimension of output graph features
-            pooling_type: "granule_aware", "dual_stream", "mean", "max", "attention"
+            pooling_type: "granule_aware", "dual_stream", "disease_token", "mean", "max", "attention"
             dropout: dropout rate
         """
         super().__init__()
@@ -204,6 +310,8 @@ class HybridPooling(nn.Module):
             self.pooling = GranuleAwarePooling(node_dim, output_dim, dropout)
         elif pooling_type == "dual_stream":
             self.pooling = DualStreamPooling(node_dim, output_dim, dropout)
+        elif pooling_type == "disease_token":
+            self.pooling = DiseaseTokenGranulePooling(node_dim, output_dim, dropout=dropout)
         elif pooling_type in ["mean", "max", "sum"]:
             self.pooling = nn.Sequential(
                 nn.Linear(node_dim, output_dim),
@@ -235,7 +343,7 @@ class HybridPooling(nn.Module):
             graph_feature: (B, output_dim)
             weights: attention/granule weights for interpretability (or None)
         """
-        if self.pooling_type in ["granule_aware", "dual_stream"]:
+        if self.pooling_type in ["granule_aware", "dual_stream", "disease_token"]:
             if granule_mask is None or granule_counts is None:
                 # Fallback: treat all nodes as one granule
                 B, N, C = node_features.shape
@@ -261,3 +369,16 @@ class HybridPooling(nn.Module):
             attn_weights = F.softmax(attn_scores, dim=1)
             graph_feature = (transformed * attn_weights).sum(dim=1)  # (B, output_dim)
             return graph_feature, attn_weights
+
+
+# Minimal smoke test:
+# B, N, M, node_dim = 2, 200, 30, 32
+# node_features = torch.randn(B, N, node_dim)
+# granule_mask = torch.zeros(B, M, N)
+# for m in range(M):
+#     granule_mask[:, m, (m * N) // M:((m + 1) * N) // M] = 1
+# granule_counts = granule_mask.sum(dim=-1)
+# pool = DiseaseTokenGranulePooling(node_dim=node_dim, output_dim=128)
+# graph_feature, granule_weights = pool(node_features, granule_mask, granule_counts)
+# assert graph_feature.shape == (2, 128)
+# assert granule_weights.shape == (2, 30, 1)
