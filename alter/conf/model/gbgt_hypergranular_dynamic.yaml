@@ -1,0 +1,17 @@
+defaults:
+  - gbgt_hypergranular_readout
+  - _self_
+
+use_dynamic_granules: true
+dyn_use_timeseries: true
+dyn_cache_on_gpu: true
+granule_cache_path: ""
+
+dyn_method: spectral
+dyn_homogeneity_threshold: 0.7
+dyn_max_split_depth: 3
+dyn_min_granule_size: 5
+dyn_corr_threshold: 0.3
+
+pooling: [false, false]
+pooling_strategy: disease_token
