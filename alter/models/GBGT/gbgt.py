@@ -371,6 +371,22 @@ class BrainNetworkBallTransformer(BaseModel):
             )
             self.granule_reg_weight = getattr(config.model, "granule_reg_weight", 0.1)
 
+    @staticmethod
+    def _project_granule_mask_after_pooling(granule_mask, assignment):
+        """
+        Project an original-node granule mask through DEC soft assignments.
+
+        granule_mask: (B, M, N_old)
+        assignment: (B, N_old, N_pooled)
+
+        Returns:
+            projected_mask: (B, M, N_pooled)
+            projected_counts: (B, M)
+        """
+        projected_mask = torch.bmm(granule_mask.to(dtype=assignment.dtype), assignment)
+        projected_counts = projected_mask.sum(dim=-1)
+        return projected_mask, projected_counts
+
     def _get_granules_for_batch(self, sample_ids: torch.Tensor, num_nodes: int) -> list:
         if (not self.use_granular) or (self.granule_cache is None):
             return [[list(range(num_nodes))] for _ in range(sample_ids.shape[0])]
@@ -475,6 +491,7 @@ class BrainNetworkBallTransformer(BaseModel):
         node_feature_pre_enc = node_feature
 
         assignments = []
+        last_pool_assignment = None
 
         # ===== 3. Encoder layers =====
         for atten in self.attention_list:
@@ -492,6 +509,8 @@ class BrainNetworkBallTransformer(BaseModel):
                     )
             else:
                 node_feature, assignment = atten(node_feature)
+            if assignment is not None:
+                last_pool_assignment = assignment
             assignments.append(assignment)
 
         # ===== 4. Granule-aware regularization (Step 5) =====
@@ -533,27 +552,44 @@ class BrainNetworkBallTransformer(BaseModel):
             pooling_weights = attn_weights
         elif self.pooling_strategy in ["granule_aware", "dual_stream", "disease_token"]:
             # NEW: Granule-aware hierarchical pooling
-            # Note: After encoder layers with pooling, node count may have changed
-            # So we pass None for granule_mask to use fallback (treat all nodes as one granule)
-            # This is a limitation when using DEC pooling before graph-level pooling
+            # If DEC pooling changed node count, project the original granule mask
+            # through the pooling assignment so final readout can stay granule-aware.
             current_num_nodes = node_feature.shape[1]
             original_granule_mask_shape = None if granule_mask is None else tuple(granule_mask.shape)
             granule_mask_last_dim = None if granule_mask is None else granule_mask.shape[-1]
             final_mask_is_valid = granule_mask is not None and current_num_nodes == num_nodes
+            projected_mask = None
+            projected_counts = None
+            can_project_mask = (
+                granule_mask is not None
+                and last_pool_assignment is not None
+                and granule_mask.shape[-1] == last_pool_assignment.shape[1]
+                and current_num_nodes == last_pool_assignment.shape[2]
+            )
+            if (not final_mask_is_valid) and can_project_mask:
+                projected_mask, projected_counts = self._project_granule_mask_after_pooling(
+                    granule_mask, last_pool_assignment
+                )
             print(f"final node_feature shape: {tuple(node_feature.shape)}")
             print(f"original granule_mask shape: {original_granule_mask_shape}")
             print(f"current node number: {current_num_nodes}")
             print(f"granule_mask last dim: {granule_mask_last_dim}")
             print(
                 "final HybridPooling granule_mask: "
-                f"{'valid mask' if final_mask_is_valid else 'None'}"
+                f"{'valid mask' if final_mask_is_valid else ('projected mask' if projected_mask is not None else 'None')}"
             )
-            if granule_mask is not None and current_num_nodes != granule_mask.shape[-1]:
+            if projected_mask is not None:
+                print(f"Final readout uses projected granule_mask: {tuple(projected_mask.shape)}")
+            elif granule_mask is not None and current_num_nodes != granule_mask.shape[-1]:
                 print("Final readout granule_mask disabled due to node number mismatch")
             elif final_mask_is_valid:
                 print("Final readout uses original granule_mask")
-            if current_num_nodes != num_nodes:
-                # Node count changed due to DEC pooling, use fallback
+            if projected_mask is not None:
+                graph_feature, pooling_weights = self.granule_pooling(
+                    node_feature, projected_mask, projected_counts
+                )
+            elif current_num_nodes != num_nodes:
+                # Node count changed due to DEC pooling and no assignment is available.
                 graph_feature, pooling_weights = self.granule_pooling(
                     node_feature, granule_mask=None, granule_counts=None
                 )
