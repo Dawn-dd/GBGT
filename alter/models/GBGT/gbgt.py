@@ -537,6 +537,21 @@ class BrainNetworkBallTransformer(BaseModel):
             # So we pass None for granule_mask to use fallback (treat all nodes as one granule)
             # This is a limitation when using DEC pooling before graph-level pooling
             current_num_nodes = node_feature.shape[1]
+            original_granule_mask_shape = None if granule_mask is None else tuple(granule_mask.shape)
+            granule_mask_last_dim = None if granule_mask is None else granule_mask.shape[-1]
+            final_mask_is_valid = granule_mask is not None and current_num_nodes == num_nodes
+            print(f"final node_feature shape: {tuple(node_feature.shape)}")
+            print(f"original granule_mask shape: {original_granule_mask_shape}")
+            print(f"current node number: {current_num_nodes}")
+            print(f"granule_mask last dim: {granule_mask_last_dim}")
+            print(
+                "final HybridPooling granule_mask: "
+                f"{'valid mask' if final_mask_is_valid else 'None'}"
+            )
+            if granule_mask is not None and current_num_nodes != granule_mask.shape[-1]:
+                print("Final readout granule_mask disabled due to node number mismatch")
+            elif final_mask_is_valid:
+                print("Final readout uses original granule_mask")
             if current_num_nodes != num_nodes:
                 # Node count changed due to DEC pooling, use fallback
                 graph_feature, pooling_weights = self.granule_pooling(

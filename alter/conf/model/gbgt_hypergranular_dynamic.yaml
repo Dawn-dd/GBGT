@@ -13,5 +13,5 @@ dyn_max_split_depth: 3
 dyn_min_granule_size: 5
 dyn_corr_threshold: 0.3
 
-pooling: [false, false]
+pooling: [false, true]
 pooling_strategy: disease_token
