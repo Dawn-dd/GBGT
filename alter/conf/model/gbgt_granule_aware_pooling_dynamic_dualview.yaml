@@ -1,0 +1,6 @@
+defaults:
+  - gbgt_granule_aware_pooling_dynamic
+  - _self_
+
+dyn_use_dual_view: true
+dyn_fusion_alpha: 0.7

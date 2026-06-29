@@ -25,7 +25,9 @@ class DynamicGranuleConstructor(nn.Module):
                  min_granule_size: int = 5,
                  corr_threshold: float = 0.3,
                  max_granules: int = 50,
-                 method: str = "spectral"):
+                 method: str = "spectral",
+                 use_dual_view: bool = False,
+                 fusion_alpha: float = 0.7):
         super().__init__()
         self.homogeneity_threshold = homogeneity_threshold
         self.max_split_depth = max_split_depth
@@ -33,6 +35,52 @@ class DynamicGranuleConstructor(nn.Module):
         self.corr_threshold = corr_threshold
         self.max_granules = max_granules
         self.method = method  # "spectral" or "bfs"
+        self.use_dual_view = use_dual_view
+        self.fusion_alpha = float(max(0.0, min(1.0, fusion_alpha)))
+        self._dual_view_shape_logged = False
+
+    # ==================== Similarity ====================
+
+    @torch.no_grad()
+    def _pearson_similarity(self, features: torch.Tensor) -> torch.Tensor:
+        """Compute ROI-by-ROI Pearson similarity from row-wise features."""
+        if features.dim() != 2:
+            raise ValueError(f"Expected a 2D tensor, got shape {tuple(features.shape)}")
+
+        features = torch.nan_to_num(features.float(), nan=0.0, posinf=0.0, neginf=0.0)
+        centered = features - features.mean(dim=1, keepdim=True)
+        normed = centered / (centered.norm(dim=1, keepdim=True) + 1e-8)
+        similarity = normed @ normed.t()
+        similarity = torch.nan_to_num(similarity, nan=0.0, posinf=0.0, neginf=0.0)
+        similarity = 0.5 * (similarity + similarity.t())
+        similarity.fill_diagonal_(1.0)
+        return similarity
+
+    @torch.no_grad()
+    def _build_dual_view_similarity(self, corr_matrix: torch.Tensor,
+                                    time_series: torch.Tensor,
+                                    fc_profile: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Fuse time-series and functional-connectivity-profile similarities."""
+        if time_series is None:
+            return torch.nan_to_num(corr_matrix.float(), nan=0.0, posinf=0.0, neginf=0.0)
+
+        if fc_profile is None:
+            fc_profile = corr_matrix
+
+        S_ts = self._pearson_similarity(time_series)
+        S_fc = self._pearson_similarity(fc_profile)
+        S_fused = self.fusion_alpha * S_ts + (1.0 - self.fusion_alpha) * S_fc
+        S_fused = torch.nan_to_num(S_fused, nan=0.0, posinf=0.0, neginf=0.0)
+        S_fused = 0.5 * (S_fused + S_fused.t())
+        S_fused.fill_diagonal_(1.0)
+
+        if not self._dual_view_shape_logged:
+            print(f"S_ts shape: {tuple(S_ts.shape)}")
+            print(f"S_fc shape: {tuple(S_fc.shape)}")
+            print(f"S_fused shape: {tuple(S_fused.shape)}")
+            self._dual_view_shape_logged = True
+
+        return S_fused
 
     # ==================== Homogeneity ====================
 
@@ -227,12 +275,21 @@ class DynamicGranuleConstructor(nn.Module):
 
     @torch.no_grad()
     def construct_single(self, corr_matrix: torch.Tensor,
-                         time_series: Optional[torch.Tensor] = None) -> list:
+                         time_series: Optional[torch.Tensor] = None,
+                         fc_profile: Optional[torch.Tensor] = None) -> list:
         N = corr_matrix.shape[0]
         device = corr_matrix.device
 
         all_nodes = torch.arange(N, device=device)
-        granules = self._recursive_split(corr_matrix, all_nodes, depth=0, time_series=time_series)
+        split_matrix = corr_matrix
+        split_time_series = time_series
+        if self.use_dual_view:
+            split_matrix = self._build_dual_view_similarity(corr_matrix, time_series, fc_profile)
+            split_time_series = None
+
+        granules = self._recursive_split(
+            split_matrix, all_nodes, depth=0, time_series=split_time_series
+        )
 
         granules = [g for g in granules if g.shape[0] >= self.min_granule_size]
         if not granules:
@@ -246,14 +303,16 @@ class DynamicGranuleConstructor(nn.Module):
 
     @torch.no_grad()
     def forward(self, corr_matrix: torch.Tensor,
-                time_series: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+                time_series: Optional[torch.Tensor] = None,
+                fc_profile: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         B, N, _ = corr_matrix.shape
         device = corr_matrix.device
 
         batch_granules = []
         for b in range(B):
             ts_b = time_series[b] if time_series is not None else None
-            granules = self.construct_single(corr_matrix[b], ts_b)
+            fc_b = fc_profile[b] if fc_profile is not None else None
+            granules = self.construct_single(corr_matrix[b], ts_b, fc_b)
             batch_granules.append(granules)
 
         max_M = max(len(g_list) for g_list in batch_granules)
@@ -287,7 +346,8 @@ class CachedDynamicGranuleConstructor(nn.Module):
     @torch.no_grad()
     def forward(self, corr_matrix: torch.Tensor,
                 sample_ids: torch.Tensor = None,
-                time_series: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+                time_series: Optional[torch.Tensor] = None,
+                fc_profile: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         B, N, _ = corr_matrix.shape
         device = corr_matrix.device
 
@@ -300,7 +360,8 @@ class CachedDynamicGranuleConstructor(nn.Module):
                 granules = [g.to(device) for g in granules]
             else:
                 ts_b = time_series[b] if time_series is not None else None
-                granules = self.constructor.construct_single(corr_matrix[b], ts_b)
+                fc_b = fc_profile[b] if fc_profile is not None else None
+                granules = self.constructor.construct_single(corr_matrix[b], ts_b, fc_b)
                 if sid is not None:
                     if self.cache_on_gpu:
                         self._cache[sid] = granules

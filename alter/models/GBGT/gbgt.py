@@ -178,13 +178,19 @@ class BrainNetworkBallTransformer(BaseModel):
                     corr_threshold=getattr(config.model, "dyn_corr_threshold", 0.3),
                     max_granules=getattr(config.model, "max_granules", 50),
                     method=getattr(config.model, "dyn_method", "spectral"),
+                    use_dual_view=getattr(config.model, "dyn_use_dual_view", False),
+                    fusion_alpha=getattr(config.model, "dyn_fusion_alpha", 0.7),
                 )
                 self.dynamic_constructor = CachedDynamicGranuleConstructor(
                     base_constructor,
                     cache_on_gpu=getattr(config.model, "dyn_cache_on_gpu", True),
                 )
                 self.dyn_use_timeseries = getattr(config.model, "dyn_use_timeseries", True)
+                self.dyn_use_dual_view = getattr(config.model, "dyn_use_dual_view", False)
                 print(f"Dynamic granule construction enabled (method={base_constructor.method}, ts_homogeneity={self.dyn_use_timeseries}).")
+                if self.dyn_use_dual_view:
+                    print("Dynamic dual-view granule construction enabled")
+                    print(f"fusion alpha = {base_constructor.fusion_alpha}")
             else:
                 # Load precomputed granules from file
                 granule_path = granule_path_cfg
@@ -432,13 +438,13 @@ class BrainNetworkBallTransformer(BaseModel):
                 # Dynamic GPU-native construction
                 # Ensure time_series is (B, N, T): N should match corr_matrix dim
                 ts_input = None
-                if self.dyn_use_timeseries and time_series is not None:
+                if (self.dyn_use_timeseries or self.dyn_use_dual_view) and time_series is not None:
                     if time_series.shape[1] == num_nodes:
                         ts_input = time_series  # already (B, N, T)
                     else:
                         ts_input = time_series.transpose(1, 2)  # (B, T, N) -> (B, N, T)
                 granule_mask, granule_counts = self.dynamic_constructor(
-                    corr_matrix, sample_ids, time_series=ts_input
+                    corr_matrix, sample_ids, time_series=ts_input, fc_profile=corr_matrix
                 )
             else:
                 # Precomputed granules from file
