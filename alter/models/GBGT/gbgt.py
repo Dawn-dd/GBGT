@@ -12,6 +12,7 @@ import torch.nn.functional as F
 from .lim_granular_transformer import GranularBGABlock
 from .cross_granular_transformer import CrossGranularBGABlock
 from .granule_aware_pooling import HybridPooling
+from .granule_hyper_interaction import CrossGranularHighOrderInteraction
 
 
 def add_full_rrwp(data, walk_length, edge_threshold=0.3):
@@ -311,6 +312,17 @@ class BrainNetworkBallTransformer(BaseModel):
             nn.Dropout(head_dropout) if head_dropout > 0 else nn.Identity(),
         )
 
+        self.use_granule_hyper_interaction = getattr(config.model, "use_granule_hyper_interaction", False)
+        if self.use_granule_hyper_interaction:
+            self.granule_hyper_interaction = CrossGranularHighOrderInteraction(
+                dim=dim_reduction_dim,
+                num_heads=getattr(config.model, "granule_hyper_num_heads", 4),
+                dropout=getattr(config.model, "granule_hyper_dropout", 0.1),
+                init_gamma=getattr(config.model, "granule_hyper_init_gamma", 0.1),
+            )
+            self._granule_hyper_logged = False
+            print("Cross-granular high-order interaction enabled")
+
         self.num_classes = getattr(config.dataset, 'num_classes', 2)
 
         # === Step 3: Graph-level pooling strategy ===
@@ -576,6 +588,14 @@ class BrainNetworkBallTransformer(BaseModel):
                 projected_mask, projected_counts = self._project_granule_mask_after_pooling(
                     granule_mask, last_pool_assignment
                 )
+            current_granule_mask = None
+            current_granule_counts = None
+            if projected_mask is not None:
+                current_granule_mask = projected_mask
+                current_granule_counts = projected_counts
+            elif final_mask_is_valid:
+                current_granule_mask = granule_mask
+                current_granule_counts = granule_counts
             print(f"final node_feature shape: {tuple(node_feature.shape)}")
             print(f"original granule_mask shape: {original_granule_mask_shape}")
             print(f"current node number: {current_num_nodes}")
@@ -590,9 +610,26 @@ class BrainNetworkBallTransformer(BaseModel):
                 print("Final readout granule_mask disabled due to node number mismatch")
             elif final_mask_is_valid:
                 print("Final readout uses original granule_mask")
-            if projected_mask is not None:
+
+            if self.use_granule_hyper_interaction:
+                if current_granule_mask is None:
+                    print("Warning: high-order interaction skipped because no aligned granule_mask is available")
+                elif node_feature.shape[1] != current_granule_mask.shape[-1]:
+                    raise ValueError(
+                        "High-order interaction requires node_feature.shape[1] to match "
+                        "current_granule_mask.shape[-1], "
+                        f"got {node_feature.shape[1]} and {current_granule_mask.shape[-1]}."
+                    )
+                else:
+                    if not self._granule_hyper_logged:
+                        print(f"High-order interaction node_feature shape: {tuple(node_feature.shape)}")
+                        print(f"High-order interaction granule_mask shape: {tuple(current_granule_mask.shape)}")
+                        self._granule_hyper_logged = True
+                    node_feature = self.granule_hyper_interaction(node_feature, current_granule_mask)
+
+            if current_granule_mask is not None:
                 graph_feature, pooling_weights = self.granule_pooling(
-                    node_feature, projected_mask, projected_counts
+                    node_feature, current_granule_mask, current_granule_counts
                 )
             elif current_num_nodes != num_nodes:
                 # Node count changed due to DEC pooling and no assignment is available.
