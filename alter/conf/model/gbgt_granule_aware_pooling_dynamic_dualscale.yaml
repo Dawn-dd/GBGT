@@ -1,0 +1,6 @@
+defaults:
+  - gbgt_granule_aware_pooling_dynamic
+  - _self_
+
+pooling_strategy: dual_scale_gated
+use_dual_scale_gated_readout: true

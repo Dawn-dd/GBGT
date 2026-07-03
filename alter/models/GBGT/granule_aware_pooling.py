@@ -193,6 +193,70 @@ class DualStreamPooling(nn.Module):
         return graph_feature, attn_weights
 
 
+class DualScaleGatedReadout(nn.Module):
+    """
+    Dual-scale gated readout: adaptively fuses node-level and granule-level graph features.
+
+    Node scale: mean pooling over projected node features.
+    Granule scale: existing granule-aware hierarchical pooling.
+    Fusion: vector gate over the two graph-level representations.
+    """
+
+    def __init__(self, node_dim: int, output_dim: int = 128, dropout: float = 0.3):
+        super().__init__()
+        self.node_dim = node_dim
+        self.output_dim = output_dim
+
+        self.node_proj = nn.Sequential(
+            nn.Linear(node_dim, output_dim),
+            nn.LayerNorm(output_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout)
+        )
+        self.granule_pooling = GranuleAwarePooling(node_dim, output_dim, dropout)
+        self.gate_mlp = nn.Sequential(
+            nn.Linear(output_dim * 2, output_dim),
+            nn.LayerNorm(output_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(output_dim, output_dim),
+            nn.Sigmoid()
+        )
+
+    def forward(self, node_features: torch.Tensor,
+                granule_mask: torch.Tensor,
+                granule_counts: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Args:
+            node_features: (B, N, node_dim)
+            granule_mask: (B, M, N), aligned to node_features. For the dynamic model this is
+                the projected granule mask after DEC pooling.
+            granule_counts: (B, M), optional; recomputed from granule_mask when omitted.
+
+        Returns:
+            graph_feature: (B, output_dim)
+            granule_weights: (B, M, 1)
+        """
+        if granule_counts is None:
+            granule_counts = granule_mask.sum(dim=-1)
+
+        _assert_granule_shapes(node_features, granule_mask, granule_counts)
+
+        z_node = self.node_proj(node_features.mean(dim=1))  # (B, output_dim)
+        z_gran, granule_weights = self.granule_pooling(
+            node_features, granule_mask, granule_counts
+        )  # (B, output_dim), (B, M, 1)
+
+        gate = self.gate_mlp(torch.cat([z_node, z_gran], dim=-1))  # (B, output_dim)
+        graph_feature = gate * z_node + (1 - gate) * z_gran
+
+        print(f"z_node shape: {tuple(z_node.shape)}")
+        print(f"z_gran shape: {tuple(z_gran.shape)}")
+        print(f"gate mean: {gate.mean().item():.6f}")
+
+        return graph_feature, granule_weights
+
+
 class DiseaseTokenGranulePooling(nn.Module):
     """
     Disease-token readout over granule tokens.
@@ -298,7 +362,7 @@ class HybridPooling(nn.Module):
         Args:
             node_dim: dimension of node features
             output_dim: dimension of output graph features
-            pooling_type: "granule_aware", "dual_stream", "disease_token", "mean", "max", "attention"
+            pooling_type: "granule_aware", "dual_stream", "dual_scale_gated", "disease_token", "mean", "max", "attention"
             dropout: dropout rate
         """
         super().__init__()
@@ -310,6 +374,9 @@ class HybridPooling(nn.Module):
             self.pooling = GranuleAwarePooling(node_dim, output_dim, dropout)
         elif pooling_type == "dual_stream":
             self.pooling = DualStreamPooling(node_dim, output_dim, dropout)
+        elif pooling_type == "dual_scale_gated":
+            self.pooling = DualScaleGatedReadout(node_dim, output_dim, dropout)
+            print("Dual-scale gated readout enabled")
         elif pooling_type == "disease_token":
             self.pooling = DiseaseTokenGranulePooling(node_dim, output_dim, dropout=dropout)
         elif pooling_type in ["mean", "max", "sum"]:
@@ -343,7 +410,7 @@ class HybridPooling(nn.Module):
             graph_feature: (B, output_dim)
             weights: attention/granule weights for interpretability (or None)
         """
-        if self.pooling_type in ["granule_aware", "dual_stream", "disease_token"]:
+        if self.pooling_type in ["granule_aware", "dual_stream", "dual_scale_gated", "disease_token"]:
             if granule_mask is None or granule_counts is None:
                 # Fallback: treat all nodes as one granule
                 B, N, C = node_features.shape
