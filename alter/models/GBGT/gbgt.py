@@ -13,6 +13,7 @@ from .lim_granular_transformer import GranularBGABlock
 from .cross_granular_transformer import CrossGranularBGABlock
 from .granule_aware_pooling import HybridPooling
 from .granule_hyper_interaction import CrossGranularHighOrderInteraction
+from .task_adaptive_granule_refinement import TaskAdaptiveGranuleRefinement
 
 
 def add_full_rrwp(data, walk_length, edge_threshold=0.3):
@@ -311,6 +312,19 @@ class BrainNetworkBallTransformer(BaseModel):
             nn.LeakyReLU(),
             nn.Dropout(head_dropout) if head_dropout > 0 else nn.Identity(),
         )
+
+        self.use_task_adaptive_granule_refinement = getattr(
+            config.model, "use_task_adaptive_granule_refinement", False
+        )
+        if self.use_task_adaptive_granule_refinement:
+            self.granule_refiner = TaskAdaptiveGranuleRefinement(
+                dim=dim_reduction_dim,
+                prior_strength=getattr(config.model, "granule_refine_prior_strength", 1.0),
+                mix_ratio=getattr(config.model, "granule_refine_mix_ratio", 0.5),
+                dropout=getattr(config.model, "granule_refine_dropout", 0.1),
+            )
+            self._task_adaptive_refine_logged = False
+            print("Task-adaptive granule refinement enabled")
 
         self.use_granule_hyper_interaction = getattr(config.model, "use_granule_hyper_interaction", False)
         if self.use_granule_hyper_interaction:
@@ -626,6 +640,21 @@ class BrainNetworkBallTransformer(BaseModel):
                         print(f"High-order interaction granule_mask shape: {tuple(current_granule_mask.shape)}")
                         self._granule_hyper_logged = True
                     node_feature = self.granule_hyper_interaction(node_feature, current_granule_mask)
+
+            if self.use_task_adaptive_granule_refinement and current_granule_mask is not None:
+                if node_feature.shape[1] != current_granule_mask.shape[-1]:
+                    raise ValueError(
+                        "Task-adaptive granule refinement requires node_feature.shape[1] "
+                        "to match current_granule_mask.shape[-1], "
+                        f"got {node_feature.shape[1]} and {current_granule_mask.shape[-1]}."
+                    )
+                if not self._task_adaptive_refine_logged:
+                    print(f"projected granule_mask shape: {tuple(current_granule_mask.shape)}")
+                current_granule_mask = self.granule_refiner(node_feature, current_granule_mask)
+                current_granule_counts = current_granule_mask.sum(dim=-1)
+                if not self._task_adaptive_refine_logged:
+                    print("Final readout uses refined granule_mask")
+                    self._task_adaptive_refine_logged = True
 
             if current_granule_mask is not None:
                 graph_feature, pooling_weights = self.granule_pooling(

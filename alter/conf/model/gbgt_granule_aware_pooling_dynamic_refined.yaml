@@ -1,0 +1,8 @@
+defaults:
+  - gbgt_granule_aware_pooling_dynamic
+  - _self_
+
+use_task_adaptive_granule_refinement: true
+granule_refine_prior_strength: 1.0
+granule_refine_mix_ratio: 0.5
+granule_refine_dropout: 0.1
