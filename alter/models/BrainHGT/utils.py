@@ -1,5 +1,6 @@
 import torch
 import pandas as pd
+import numpy as np
 
 
 def calculate_shortest_path_distances(adj: torch.Tensor, max_value: float = 1e6) -> torch.Tensor:
@@ -37,6 +38,6 @@ def calculate_shortest_path_distances(adj: torch.Tensor, max_value: float = 1e6)
 
 def get_dice(file_path):
 
-    dice = pd.read_csv(file_path)
-
-    return torch.tensor(dice.to_numpy()).float()
+    dice = np.loadtxt(file_path, delimiter=",", skiprows=1)
+    dice = torch.tensor(dice, dtype=torch.float32)
+    return dice

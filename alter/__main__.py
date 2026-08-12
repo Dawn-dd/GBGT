@@ -51,9 +51,8 @@ def main(cfg: DictConfig):
     base_seed = getattr(cfg, 'seed', 42)
 
     for repeat_idx in range(cfg.repeat_time):
-        # 每次实验使用不同的随机种子（间隔1000以确保独立性）
         with open_dict(cfg):
-            cfg.seed = base_seed + repeat_idx * 1000
+            cfg.seed = base_seed + repeat_idx
 
         run = wandb.init(project=cfg.project, reinit=True,
                          group=f"{group_name}", tags=[f"{cfg.dataset.name}"])

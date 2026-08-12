@@ -570,20 +570,20 @@ class BrainNetworkBallTransformer(BaseModel):
                 projected_mask, projected_counts = self._project_granule_mask_after_pooling(
                     granule_mask, last_pool_assignment
                 )
-            print(f"final node_feature shape: {tuple(node_feature.shape)}")
-            print(f"original granule_mask shape: {original_granule_mask_shape}")
-            print(f"current node number: {current_num_nodes}")
-            print(f"granule_mask last dim: {granule_mask_last_dim}")
-            print(
-                "final HybridPooling granule_mask: "
-                f"{'valid mask' if final_mask_is_valid else ('projected mask' if projected_mask is not None else 'None')}"
-            )
-            if projected_mask is not None:
-                print(f"Final readout uses projected granule_mask: {tuple(projected_mask.shape)}")
-            elif granule_mask is not None and current_num_nodes != granule_mask.shape[-1]:
-                print("Final readout granule_mask disabled due to node number mismatch")
-            elif final_mask_is_valid:
-                print("Final readout uses original granule_mask")
+            # print(f"final node_feature shape: {tuple(node_feature.shape)}")
+            # print(f"original granule_mask shape: {original_granule_mask_shape}")
+            # print(f"current node number: {current_num_nodes}")
+            # print(f"granule_mask last dim: {granule_mask_last_dim}")
+            # print(
+            #     "final HybridPooling granule_mask: "
+            #     f"{'valid mask' if final_mask_is_valid else ('projected mask' if projected_mask is not None else 'None')}"
+            # )
+            # if projected_mask is not None:
+            #     print(f"Final readout uses projected granule_mask: {tuple(projected_mask.shape)}")
+            # elif granule_mask is not None and current_num_nodes != granule_mask.shape[-1]:
+            #     print("Final readout granule_mask disabled due to node number mismatch")
+            # elif final_mask_is_valid:
+            #     print("Final readout uses original granule_mask")
             if projected_mask is not None:
                 graph_feature, pooling_weights = self.granule_pooling(
                     node_feature, projected_mask, projected_counts
