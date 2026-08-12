@@ -52,7 +52,7 @@ use_sparse_attention: false
 sparse_neighbor_threshold: 0.3
 
 # 动态粒球构造 (无需预计算文件, GPU谱二分法)
-use_dynamic_granules: false
+use_dynamic_granules: true
 dyn_homogeneity_threshold: 0.7
 dyn_max_split_depth: 3
 dyn_min_granule_size: 5
