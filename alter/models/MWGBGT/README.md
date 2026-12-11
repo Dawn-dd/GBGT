@@ -17,6 +17,15 @@ loss = classification_loss(logits, labels) + cfg.model.dec_loss_weight * model.l
 
 ## 运行
 
+若训练报 `Constant ROI inside a window`，表示原始记录在某些窗口中包含恒定 ROI。仅处理一个数据集即可，不需要同时准备三个数据集。例如在 Linux 项目根目录执行：
+
+```bash
+python tools/prepare_mwgbgt_dataset.py --input alter/abide.npy --output alter/abide_mw_qc.npy
+WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide_mw_qc.npy seed=0 preprocess.continus=false
+```
+
+清洗不会修改原文件或删去个别 ROI；它排除含无效窗口的整条记录、完全重复记录及冲突标签组，并在输出旁保存 `.audit.csv` 和 `.report.json`。默认统一检查窗口比例 0.4/0.5/0.6、每种 3 个窗口。所有对照实验必须使用同一份清洗数据；变更窗口方案时需要重新检查。ADHD/ADNI 原始文件为 STN 时加 `--layout STN`。NPY 含 Python 字典，只加载可信的本地数据。
+
 首次使用时，在项目根目录安装依赖，将三个原始文件 `abide.npy`、`ADHD.npy`、`ADNI_Multiclass.npy` 放在 `alter` 目录，然后进行质量检查和格式转换：
 
 ```powershell
