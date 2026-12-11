@@ -1,4 +1,7 @@
 import os
+import logging
+
+logger = logging.getLogger(__name__)
 import torch
 import torch.nn as nn
 from torch.nn import TransformerEncoderLayer
@@ -189,10 +192,10 @@ class BrainNetworkBallTransformer(BaseModel):
                 )
                 self.dyn_use_timeseries = getattr(config.model, "dyn_use_timeseries", True)
                 self.dyn_use_dual_view = getattr(config.model, "dyn_use_dual_view", False)
-                print(f"Dynamic granule construction enabled (method={base_constructor.method}, ts_homogeneity={self.dyn_use_timeseries}).")
+                logger.debug(f"Dynamic granule construction enabled (method={base_constructor.method}, ts_homogeneity={self.dyn_use_timeseries}).")
                 if self.dyn_use_dual_view:
-                    print("Dynamic dual-view granule construction enabled")
-                    print(f"fusion alpha = {base_constructor.fusion_alpha}")
+                    logger.debug("Dynamic dual-view granule construction enabled")
+                    logger.debug(f"fusion alpha = {base_constructor.fusion_alpha}")
             else:
                 # Load precomputed granules from file
                 granule_path = granule_path_cfg
@@ -200,7 +203,7 @@ class BrainNetworkBallTransformer(BaseModel):
                     raise ValueError("Granular is enabled (use_granular=True) but granule_cache_path is empty and use_dynamic_granules is False.")
 
                 if os.path.exists(granule_path):
-                    print(f"Loading precomputed granules from: {granule_path}")
+                    logger.debug(f"Loading precomputed granules from: {granule_path}")
                     import numpy as np
                     granule_data = np.load(granule_path, allow_pickle=True).item()
 
@@ -208,7 +211,7 @@ class BrainNetworkBallTransformer(BaseModel):
                         self.granule_cache = granule_data['granules']
                         self.granule_sample_ids = granule_data['sample_ids']
                         if self.use_lim_dual_attention:
-                            print("LiM dual granular attention is enabled.")
+                            logger.debug("LiM dual granular attention is enabled.")
                     else:
                         self.granule_cache = granule_data
                         self.granule_sample_ids = list(range(len(granule_data)))
@@ -324,7 +327,7 @@ class BrainNetworkBallTransformer(BaseModel):
                 dropout=getattr(config.model, "granule_refine_dropout", 0.1),
             )
             self._task_adaptive_refine_logged = False
-            print("Task-adaptive granule refinement enabled")
+            logger.debug("Task-adaptive granule refinement enabled")
 
         self.use_granule_hyper_interaction = getattr(config.model, "use_granule_hyper_interaction", False)
         if self.use_granule_hyper_interaction:
@@ -335,7 +338,7 @@ class BrainNetworkBallTransformer(BaseModel):
                 init_gamma=getattr(config.model, "granule_hyper_init_gamma", 0.1),
             )
             self._granule_hyper_logged = False
-            print("Cross-granular high-order interaction enabled")
+            logger.debug("Cross-granular high-order interaction enabled")
 
         self.num_classes = getattr(config.dataset, 'num_classes', 2)
 
@@ -642,24 +645,24 @@ class BrainNetworkBallTransformer(BaseModel):
             elif final_mask_is_valid:
                 current_granule_mask = granule_mask
                 current_granule_counts = granule_counts
-            print(f"final node_feature shape: {tuple(node_feature.shape)}")
-            print(f"original granule_mask shape: {original_granule_mask_shape}")
-            print(f"current node number: {current_num_nodes}")
-            print(f"granule_mask last dim: {granule_mask_last_dim}")
-            print(
+            logger.debug(f"final node_feature shape: {tuple(node_feature.shape)}")
+            logger.debug(f"original granule_mask shape: {original_granule_mask_shape}")
+            logger.debug(f"current node number: {current_num_nodes}")
+            logger.debug(f"granule_mask last dim: {granule_mask_last_dim}")
+            logger.debug(
                 "final HybridPooling granule_mask: "
                 f"{'valid mask' if final_mask_is_valid else ('projected mask' if projected_mask is not None else 'None')}"
             )
             if projected_mask is not None:
-                print(f"Final readout uses projected granule_mask: {tuple(projected_mask.shape)}")
+                logger.debug(f"Final readout uses projected granule_mask: {tuple(projected_mask.shape)}")
             elif granule_mask is not None and current_num_nodes != granule_mask.shape[-1]:
-                print("Final readout granule_mask disabled due to node number mismatch")
+                logger.debug("Final readout granule_mask disabled due to node number mismatch")
             elif final_mask_is_valid:
-                print("Final readout uses original granule_mask")
+                logger.debug("Final readout uses original granule_mask")
 
             if self.use_granule_hyper_interaction:
                 if current_granule_mask is None:
-                    print("Warning: high-order interaction skipped because no aligned granule_mask is available")
+                    logger.warning("High-order interaction skipped because no aligned granule_mask is available")
                 elif node_feature.shape[1] != current_granule_mask.shape[-1]:
                     raise ValueError(
                         "High-order interaction requires node_feature.shape[1] to match "
@@ -668,8 +671,8 @@ class BrainNetworkBallTransformer(BaseModel):
                     )
                 else:
                     if not self._granule_hyper_logged:
-                        print(f"High-order interaction node_feature shape: {tuple(node_feature.shape)}")
-                        print(f"High-order interaction granule_mask shape: {tuple(current_granule_mask.shape)}")
+                        logger.debug(f"High-order interaction node_feature shape: {tuple(node_feature.shape)}")
+                        logger.debug(f"High-order interaction granule_mask shape: {tuple(current_granule_mask.shape)}")
                         self._granule_hyper_logged = True
                     node_feature = self.granule_hyper_interaction(node_feature, current_granule_mask)
 
@@ -681,11 +684,11 @@ class BrainNetworkBallTransformer(BaseModel):
                         f"got {node_feature.shape[1]} and {current_granule_mask.shape[-1]}."
                     )
                 if not self._task_adaptive_refine_logged:
-                    print(f"projected granule_mask shape: {tuple(current_granule_mask.shape)}")
+                    logger.debug(f"projected granule_mask shape: {tuple(current_granule_mask.shape)}")
                 current_granule_mask = self.granule_refiner(node_feature, current_granule_mask)
                 current_granule_counts = current_granule_mask.sum(dim=-1)
                 if not self._task_adaptive_refine_logged:
-                    print("Final readout uses refined granule_mask")
+                    logger.debug("Final readout uses refined granule_mask")
                     self._task_adaptive_refine_logged = True
 
             if current_granule_mask is not None:
