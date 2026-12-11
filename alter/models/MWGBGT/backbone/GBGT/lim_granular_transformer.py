@@ -297,7 +297,7 @@ class GranularBGABlock(nn.Module):
                  output_node_num, pooling=True, nhead=4, dropout=0.1,
                  orthogonal=True, freeze_center=False, project_assignment=True,
                  use_structural_gating=False, struct_threshold=0.3,
-                 use_pma=False, use_sparse_attention=False, sparse_neighbor_threshold=0.3):
+                 use_pma=False, use_sparse_attention=False, sparse_neighbor_threshold=0.3, encoder_hidden=32):
         super().__init__()
         self.pooling = pooling
 
@@ -320,7 +320,9 @@ class GranularBGABlock(nn.Module):
 
         if pooling:
             from .ptdec import DEC
-            encoder_hidden = 32
+            encoder_hidden = int(encoder_hidden)
+            if encoder_hidden < 1:
+                raise ValueError("DEC encoder width must be positive")
             self.encoder = nn.Sequential(
                 nn.Linear(input_feature_size * input_node_num, encoder_hidden),
                 nn.LeakyReLU(),

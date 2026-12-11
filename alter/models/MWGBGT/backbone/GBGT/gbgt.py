@@ -277,6 +277,7 @@ class BrainNetworkBallTransformer(BaseModel):
                     input_feature_size=forward_dim,
                     input_node_num=in_sizes[index],
                     hidden_size=1024,
+                    encoder_hidden=getattr(config.model, "dec_hidden_size", 32),
                     output_node_num=size,
                     pooling=do_pooling[index],
                     nhead=getattr(config.model, "lim_nhead", 4),
@@ -380,13 +381,23 @@ class BrainNetworkBallTransformer(BaseModel):
                 dropout=head_dropout,
             )
         else:
+            classifier_hidden = int(getattr(config.model, "classifier_hidden_size", 256))
+            classifier_dropout = float(getattr(config.model, "classifier_dropout", 0.0))
+            if classifier_hidden < 1 or not 0 <= classifier_dropout < 1:
+                raise ValueError("Invalid classifier width or dropout")
             self.fc = nn.Sequential(
-                nn.Linear(fc_input_dim, 256),
+                nn.Linear(fc_input_dim, classifier_hidden),
                 nn.LeakyReLU(),
-                nn.Linear(256, 32),
+                nn.Linear(classifier_hidden, 32),
                 nn.LeakyReLU(),
                 nn.Linear(32, self.num_classes)
             )
+            # Preserve the original layer names and checkpoint layout by default.
+            if classifier_dropout > 0:
+                self.fc = nn.Sequential(
+                    self.fc[0], self.fc[1], nn.Dropout(classifier_dropout),
+                    self.fc[2], self.fc[3], nn.Dropout(classifier_dropout), self.fc[4],
+                )
 
         # === Step 5: Granule-aware regularization ===
         self.use_granule_reg = getattr(config.model, "use_granule_reg", False)
