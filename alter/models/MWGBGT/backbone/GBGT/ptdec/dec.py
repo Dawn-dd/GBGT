@@ -38,7 +38,7 @@ class DEC(nn.Module):
 
         self.loss_fn = nn.KLDivLoss(reduction="sum")
 
-    def forward(self, batch: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, batch: torch.Tensor, valid_nodes=None) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Compute the cluster assignment using the ClusterAssignment after running the batch
         through the encoder part of the associated AutoEncoder module.
@@ -60,6 +60,9 @@ class DEC(nn.Module):
         assignment = assignment.view(batch_size, node_num, -1)
         # [batch size, node_num, hidden dimension]
         encoded = encoded.view(batch_size, node_num, -1)
+        if valid_nodes is not None:
+            encoded = encoded * valid_nodes.unsqueeze(-1)
+            assignment = assignment * valid_nodes.unsqueeze(-1)
         # Multiply the encoded vectors by the cluster assignment to get the final node representations
         # [batch size, cluster_number, hidden dimension]
         node_repr = torch.bmm(assignment.transpose(1, 2), encoded)

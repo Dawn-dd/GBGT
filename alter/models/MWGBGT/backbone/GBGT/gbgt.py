@@ -445,7 +445,7 @@ class BrainNetworkBallTransformer(BaseModel):
                 sample_ids: torch.Tensor = None,
                 return_features: bool = False,
                 cache_granules: bool = True,
-                supplied_granules=None):
+                supplied_granules=None, valid_nodes=None):
 
         bz, num_nodes, _ = node_feature.shape
         device = node_feature.device
@@ -539,7 +539,27 @@ class BrainNetworkBallTransformer(BaseModel):
 
         # ===== 3. Encoder layers =====
         for atten in self.attention_list:
-            if isinstance(atten, (GranularBGABlock, CrossGranularBGABlock)):
+            if valid_nodes is not None and not valid_nodes.all():
+                # MWGBGT encodes one window at a time. Remove invalid tokens from
+                # attention, then pad zeros for the fixed-size DEC encoder.
+                if bz != 1 or not valid_nodes.any():
+                    raise ValueError("Masked encoding requires one nonempty window")
+                indices = valid_nodes[0].nonzero(as_tuple=True)[0]
+                compact = node_feature[:, indices]
+                if isinstance(atten, (GranularBGABlock, CrossGranularBGABlock)):
+                    compact = atten.layer(compact, granule_mask[:, :, indices], granule_counts,
+                                          corr_matrix[:, indices][:, :, indices])
+                else:
+                    compact = atten.transformer(compact)
+                padded = torch.zeros_like(node_feature)
+                padded[:, indices] = compact
+                assignment = None
+                if atten.is_pooling_enabled():
+                    node_feature, assignment = atten.dec(padded, valid_nodes=valid_nodes)
+                    valid_nodes = None
+                else:
+                    node_feature = padded
+            elif isinstance(atten, (GranularBGABlock, CrossGranularBGABlock)):
                 if granule_mask is not None:
                     node_feature, assignment = atten(
                         node_feature, granule_mask, granule_counts, corr_matrix

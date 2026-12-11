@@ -4,7 +4,7 @@ import math
 from torch import nn
 from omegaconf import OmegaConf
 from .backbone.GBGT import BrainNetworkBallTransformer
-from .windows import pearson, window_bounds
+from .windows import pearson, masked_pearson, window_bounds
 
 
 def make_config(nodes, classes):
@@ -23,9 +23,10 @@ def make_config(nodes, classes):
 
 
 @torch.no_grad()
-def structure_features(membership, corr):
+def structure_features(membership, corr, valid_nodes=None):
     """Signed off-diagonal Pearson homogeneity; padding excluded from all stats."""
-    if not torch.all((membership == 0) | (membership == 1)) or not torch.all(membership.sum(-2) == 1):
+    expected = torch.ones_like(membership.sum(-2)) if valid_nodes is None else valid_nodes
+    if not torch.all((membership == 0) | (membership == 1)) or not torch.all(membership.sum(-2) == expected):
         raise ValueError("Every ROI must belong to exactly one hard granule")
     sizes = membership.sum(-1)
     valid = sizes > 0
@@ -36,10 +37,12 @@ def structure_features(membership, corr):
     homogeneity = torch.where(pairs > 0, total / pairs.clamp_min(1), torch.ones_like(total))
     denom = pairs.sum(-1)
     eta = torch.where(denom > 0, total.sum(-1) / denom.clamp_min(1), torch.ones_like(denom))
-    mean = sizes.sum(-1) / count
-    variance = ((sizes - mean[:, None]).square() * valid).sum(-1) / count
+    mean = sizes.sum(-1) / count.clamp_min(1)
+    variance = ((sizes - mean[:, None]).square() * valid).sum(-1) / count.clamp_min(1)
     cv = variance.sqrt() / mean.clamp_min(1e-8)
-    q = torch.stack([count / membership.shape[-1], eta, cv], -1)
+    nodes = expected.sum(-1).clamp_min(1)
+    q = torch.stack([count / nodes, eta, cv], -1)
+    q = q * (count > 0).unsqueeze(-1)
     return q, sizes, homogeneity
 
 
@@ -82,18 +85,24 @@ class GranuleAwareFusion(nn.Module):
         if mode == "concat":
             self.project = nn.Linear(count * dimension, dimension)
 
-    def forward(self, z, q):
+    def forward(self, z, q, valid=None):
+        if valid is None:
+            valid = torch.ones(z.shape[:2], dtype=torch.bool, device=z.device)
+        z = z * valid.unsqueeze(-1)
         if self.mode == "max":
-            return z.max(1).values, None
+            result = z.masked_fill(~valid.unsqueeze(-1), -torch.inf).max(1).values
+            return torch.where(valid.any(1, keepdim=True), result, torch.zeros_like(result)), None
         if self.mode == "concat":
-            return self.project(z.flatten(1)), None
+            return self.project(z.flatten(1)) * valid.any(1, keepdim=True), None
         if self.mode == "mean":
-            weights = z.new_full(z.shape[:2], 1 / z.shape[1])
+            weights = valid.to(z.dtype) / valid.sum(1, keepdim=True).clamp_min(1)
         else:
             hidden = self.z_map(z)
             if self.mode == "structure":
                 hidden = hidden + self.q_map(q[..., list(self.features)])
-            weights = self.score(hidden.tanh()).squeeze(-1).softmax(1)
+            scores = self.score(hidden.tanh()).squeeze(-1).masked_fill(~valid, -1e9)
+            weights = scores.softmax(1) * valid
+            weights = weights / weights.sum(1, keepdim=True).clamp_min(1e-12)
         return (weights[..., None] * z).sum(1), weights
 
 
@@ -102,6 +111,9 @@ class MWGBGT(nn.Module):
                  fixed_granules=False, full_series=False, structure_indices=(0, 1, 2)):
         super().__init__()
         m = config.model
+        self.constant_roi_policy = m.get("constant_roi_policy", "mask")
+        if self.constant_roi_policy not in ("mask", "error"):
+            raise ValueError("constant_roi_policy must be mask or error")
         if list(m.pooling) != [False, True] or m.pooling_strategy != "granule_aware":
             raise ValueError("Use two-stage GBGT with final granule-aware pooling")
         if not m.use_dynamic_granules or not m.use_granular or m.max_granules < 2**m.dyn_max_split_depth:
@@ -118,6 +130,7 @@ class MWGBGT(nn.Module):
         self.classifier = self.encoder.fc
         first_linear = next(x for x in self.classifier.modules() if isinstance(x, nn.Linear))
         dimension = first_linear.in_features
+        self.feature_dimension = dimension
         self.encoder.fc = nn.Identity()
         self.full_series, self.fixed_granules = full_series, fixed_granules
         self.ratio, self.count = (1., 1) if full_series else (ratio, count)
@@ -131,17 +144,36 @@ class MWGBGT(nn.Module):
         device = next(self.parameters()).device
         records = []
         constructor = self.encoder.dynamic_constructor.constructor
+        def graph(ts):
+            if self.constant_roi_policy == "error":
+                corr = pearson(ts)
+                return corr, torch.ones(ts.shape[:2], device=device, dtype=torch.bool)
+            return masked_pearson(ts)
+
+        def partition(ts, corr, valid):
+            indices = valid[0].nonzero(as_tuple=True)[0]
+            if not len(indices):
+                return ts.new_zeros((1, 1, ts.shape[1]))
+            compact, _ = constructor(corr[:, indices][:, :, indices], time_series=ts[:, indices])
+            mask = ts.new_zeros((1, compact.shape[1], ts.shape[1]))
+            mask[:, :, indices] = compact
+            return mask
+
         for raw in series:
             ts = torch.as_tensor(raw, dtype=torch.float32, device=device).unsqueeze(0)
-            fixed = constructor(pearson(ts), time_series=ts) if self.fixed_granules else None
+            fixed = partition(ts, *graph(ts)) if self.fixed_granules else None
             bounds = window_bounds(ts.shape[-1], self.ratio, self.count)
             windows = []
             for start, end in bounds:
                 view = ts[..., start:end]
-                corr = pearson(view)
-                mask, sizes = fixed if fixed is not None else constructor(corr, time_series=view)
-                q, sizes, homogeneity = structure_features(mask, corr)
+                corr, valid = graph(view)
+                mask = fixed * valid.unsqueeze(1) if fixed is not None else partition(view, corr, valid)
+                active = mask.sum(-1)[0] > 0
+                if active.any():
+                    mask = mask[:, active]
+                q, sizes, homogeneity = structure_features(mask, corr, valid)
                 windows.append({"ts": view, "corr": corr, "mask": mask, "sizes": sizes,
+                                "valid_nodes": valid,
                                 "q": q, "homogeneity": homogeneity, "bounds": (start, end)})
             records.append(windows)
         return records
@@ -151,11 +183,17 @@ class MWGBGT(nn.Module):
         for windows in records:
             features, losses, qs = [], [], []
             for w in windows:
+                if not w["valid_nodes"].any():
+                    features.append(w["corr"].new_zeros((1, self.feature_dimension)))
+                    qs.append(w["q"])
+                    losses.append(w["corr"].new_zeros(()))
+                    continue
                 out = self.encoder(w["ts"], w["corr"], corr_matrix=w["corr"],
-                    return_features=True, cache_granules=False, supplied_granules=(w["mask"], w["sizes"]))
+                    return_features=True, cache_granules=False, supplied_granules=(w["mask"], w["sizes"]),
+                    valid_nodes=w["valid_nodes"])
                 features.append(out["graph_features"])
                 qs.append(w["q"])
-                terms = [layer.loss(a) for layer, a in zip(self.encoder.attention_list, out["assignments"])
+                terms = [layer.loss(a[a.sum(-1) > 0].unsqueeze(0)) for layer, a in zip(self.encoder.attention_list, out["assignments"])
                          if a is not None and layer.is_pooling_enabled()]
                 losses.append(torch.stack(terms).sum() if terms else features[-1].sum()*0)
             outputs.append(torch.stack(features, 1))
@@ -163,8 +201,11 @@ class MWGBGT(nn.Module):
             penalties.append(torch.stack(losses).mean())
         z, q = torch.cat(outputs), torch.cat(all_q)
         normalized = self.scaler(q) if self.fusion.mode == "structure" else q
-        fused, weights = self.fusion(z, normalized)
+        window_valid = torch.stack([torch.stack([w["valid_nodes"].any() for w in r]) for r in records])
+        fused, weights = self.fusion(z, normalized, window_valid)
         return {"logits": self.classifier(fused), "weights": weights, "q": q,
+                "window_valid": window_valid,
+                "valid_roi_counts": torch.stack([torch.stack([w["valid_nodes"].sum() for w in r]) for r in records]),
                 "window_features": z, "pooling_loss": torch.stack(penalties).mean()}
 
     def forward(self, series):

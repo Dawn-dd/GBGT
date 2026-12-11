@@ -1,5 +1,6 @@
 # Dimension-dependent GBGT defaults are built in MWGBGT.__init__.
 name: MWGBGT
+constant_roi_policy: mask
 fusion: structure
 windows: 3
 window_ratio: 0.5

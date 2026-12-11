@@ -1,5 +1,6 @@
 """MWGBGT with the same forward/loss contract as the original GBGT."""
 import torch
+import logging
 from torch.utils.data import DataLoader
 from omegaconf import OmegaConf
 from .model import MWGBGT as MultiWindowEncoder, make_config
@@ -48,11 +49,24 @@ class MWGBGT(MultiWindowEncoder):
         loader = DataLoader(train_loader.dataset, batch_size=train_loader.batch_size or 1,
                             shuffle=False, drop_last=False, num_workers=0)
         qs = []
+        records_seen = affected = empty_windows = 0
         for time_series, _node_feature, _label, _sample_ids in loader:
             records = self.prepare(self._series(time_series))
-            qs.extend(w["q"] for r in records for w in r)
-        if not qs:
+            for record in records:
+                records_seen += 1
+                affected += int(any(not w['valid_nodes'].all() for w in record))
+                for w in record:
+                    if w['valid_nodes'].any():
+                        qs.append(w['q'])
+                    else:
+                        empty_windows += 1
+        if not records_seen:
             raise ValueError("Cannot fit structure statistics on an empty training set")
+        if not qs:
+            qs = [self.scaler.mean.new_zeros((1, 3))]
+        logging.getLogger(__name__).info(
+            'MWGBGT training records=%s, records with masked ROI=%s, empty windows=%s; no records removed',
+            records_seen, affected, empty_windows)
         self.scaler.fit(torch.cat(qs))
 
     def forward(self, time_series, node_feature, sample_ids=None, return_features=False):

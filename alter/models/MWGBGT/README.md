@@ -17,7 +17,19 @@ loss = classification_loss(logits, labels) + cfg.model.dec_loss_weight * model.l
 
 ## 运行
 
-若训练报 `Constant ROI inside a window`，表示原始记录在某些窗口中包含恒定 ROI。仅处理一个数据集即可，不需要同时准备三个数据集。例如在 Linux 项目根目录执行：
+默认 `model.constant_roi_policy=mask`，直接使用原始数据，保留所有记录（也不会去重）：
+
+```bash
+WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false
+```
+
+各窗口独立检测方差小于 `1e-6` 的 ROI，相关矩阵对应行列置零并保留有效性掩码。粒球仅在有效 ROI 上构建；无效 ROI 不进入注意力、DEC 聚合与聚类损失。粒球比例以有效 ROI 数作为分母，统计量仅在有有效 ROI 的训练窗口上拟合。DEC 的固定尺寸输入使用零占位，不改变 ROI 特征坐标。有效 ROI 的数量和窗口有效性可从 `return_features=True` 返回值获取。
+
+整窗均无效时，窗口表征为零，融合权重为零；某条记录的所有窗口均无效时，保留该记录并使用零融合表征输入分类头，相当于依赖学到的偏置而非脑网络证据。训练日志记录受掩码影响的记录数和整窗无效数。NaN/Inf 仍报错，不使用恒定 ROI 掩码替代非有限值修复。原始数据中的重复记录也被保留，因此保留样本数量不等于消除了受试者或重复记录跨集合的风险。
+
+若希望每轮使用所有训练记录（原 loader 默认 drop_last=true），启动时追加 `dataset.drop_last=false`。这与模型是否排除记录是两件事。
+
+可选严格模式为 `model.constant_roi_policy=error`。若采用严格模式并遇到 `Constant ROI inside a window`，可选择下面的清洗方案；该方案会减少记录数，不是默认保留样本方案：
 
 ```bash
 python tools/prepare_mwgbgt_dataset.py --input alter/abide.npy --output alter/abide_mw_qc.npy
@@ -48,7 +60,7 @@ ADHD/ADNI 分别使用 `dataset=ADHD`、`dataset=ADNI`。保持原 loader 的 NP
 
 ## 数据要求与兼容修正
 
-原始数据存在重复记录、标签冲突、恒定 ROI。正式实验仍需质量检查和去重，并在同一划分下比较。模型对恒定 ROI 和非有限值明确报错，不伪造相关系数。原 loader 按记录划分；缺少真实受试者身份时，无法保证同一受试者不同扫描不会跨集合。
+原始数据存在重复记录、标签冲突、恒定 ROI。当前按保留原样本数量的方案处理恒定 ROI；所有对照应使用同一队列、同一划分和一致的无效 ROI 处理规则。原 loader 按记录划分；缺少真实受试者身份时，无法保证同一受试者不同扫描不会跨集合。掩码不会解决重复记录或标签冲突。
 
 此次修正原分层划分的验证/测试大小颠倒、非分层入口参数不匹配，以及验证 AUC 为 0 时无法保存最佳权重的问题。原训练器增加训练集统计量初始化，并支持跟随模型的 CPU/CUDA 设备。所有模型共享修正后的划分，历史结果需在同一划分下重跑比较。
 

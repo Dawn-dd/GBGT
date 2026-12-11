@@ -25,3 +25,16 @@ def pearson(x):
     a = (normalized @ normalized.transpose(-1, -2)).clamp(-1, 1)
     eye = torch.eye(x.shape[-2], device=x.device, dtype=x.dtype)
     return a * (1-eye) + eye
+
+
+def masked_pearson(x):
+    """Undefined correlations are zero placeholders accompanied by a validity mask."""
+    if not torch.isfinite(x).all():
+        raise ValueError("Nonfinite time series; constant-ROI masking does not repair NaN/Inf")
+    centered = x - x.mean(-1, keepdim=True)
+    valid = centered.square().mean(-1).sqrt() >= 1e-6
+    normalized = centered / centered.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+    normalized = normalized * valid.unsqueeze(-1)
+    corr = (normalized @ normalized.transpose(-1, -2)).clamp(-1, 1)
+    eye = torch.eye(x.shape[-2], device=x.device, dtype=x.dtype)
+    return corr * (1-eye) + torch.diag_embed(valid.to(x.dtype)), valid
