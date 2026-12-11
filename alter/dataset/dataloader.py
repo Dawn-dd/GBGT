@@ -10,7 +10,8 @@ import torch.nn.functional as F
 def init_dataloader(cfg: DictConfig,
                     final_timeseires: torch.tensor,
                     final_pearson: torch.tensor,
-                    labels: torch.tensor) -> List[utils.DataLoader]:
+                    labels: torch.tensor,
+                    stratified=None) -> List[utils.DataLoader]:
     labels = F.one_hot(labels.to(torch.int64))
     length = final_timeseires.shape[0]
     train_length = int(length*cfg.dataset.train_set*cfg.datasz.percentage)
@@ -72,7 +73,7 @@ def init_stratified_dataloader(cfg: DictConfig,
     all_indices = np.arange(length)  # numpy 用于sklearn
 
     split = StratifiedShuffleSplit(
-        n_splits=1, test_size=val_length+test_length, train_size=train_length, random_state=42)
+        n_splits=1, test_size=val_length+test_length, train_size=train_length, random_state=cfg.get('seed', 42))
     for train_index, test_valid_index in split.split(final_timeseires, stratified):
         final_timeseires_train, final_pearson_train, labels_train = final_timeseires[
             train_index], final_pearson[train_index], labels[train_index]
@@ -83,8 +84,8 @@ def init_stratified_dataloader(cfg: DictConfig,
         indices_val_test = all_indices[test_valid_index]
 
     split2 = StratifiedShuffleSplit(
-        n_splits=1, test_size=test_length)
-    for test_index, valid_index in split2.split(final_timeseires_val_test, stratified):
+        n_splits=1, test_size=test_length, random_state=cfg.get('seed', 42))
+    for valid_index, test_index in split2.split(final_timeseires_val_test, stratified):
         final_timeseires_test, final_pearson_test, labels_test = final_timeseires_val_test[
             test_index], final_pearson_val_test[test_index], labels_val_test[test_index]
         final_timeseires_val, final_pearson_val, labels_val = final_timeseires_val_test[

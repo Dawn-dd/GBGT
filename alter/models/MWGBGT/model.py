@@ -1,0 +1,171 @@
+"""Shared GBGT encoder and permutation-invariant structure-aware fusion."""
+import torch
+import math
+from torch import nn
+from omegaconf import OmegaConf
+from .backbone.GBGT import BrainNetworkBallTransformer
+from .windows import pearson, window_bounds
+
+
+def make_config(nodes, classes):
+    return OmegaConf.create({"dataset": {"node_sz": nodes, "num_classes": classes}, "model": {
+        "name": "BrainNetworkBallTransformer", "sizes": [nodes, min(100, nodes)],
+        "pooling": [False, True], "pos_encoding": "granular", "pos_embed_dim": 32,
+        "granular_walk_length": 8, "use_granular": True, "use_dynamic_granules": True,
+        "granule_cache_path": "", "dyn_use_timeseries": True, "dyn_method": "spectral",
+        "dyn_homogeneity_threshold": .7, "dyn_max_split_depth": 3,
+        "dyn_min_granule_size": 5, "dyn_corr_threshold": .3, "max_granules": 30,
+        "use_lim_dual_attention": True, "use_cross_attention": True,
+        "lim_nhead": math.gcd(4, nodes+8), "lim_dropout": .1, "orthogonal": True, "freeze_center": True,
+        "project_assignment": True, "dim_reduction_dim": 32, "head_dropout": .3,
+        "pooling_strategy": "granule_aware", "pooling_output_dim": 128,
+        "use_granule_reg": False, "use_multi_pe": False}})
+
+
+@torch.no_grad()
+def structure_features(membership, corr):
+    """Signed off-diagonal Pearson homogeneity; padding excluded from all stats."""
+    if not torch.all((membership == 0) | (membership == 1)) or not torch.all(membership.sum(-2) == 1):
+        raise ValueError("Every ROI must belong to exactly one hard granule")
+    sizes = membership.sum(-1)
+    valid = sizes > 0
+    count = valid.sum(-1)
+    # Sum ordered within-ball pairs, removing the diagonal; halves cancel in eta.
+    pairs = sizes * (sizes - 1)
+    total = torch.einsum("bgn,bnm,bgm->bg", membership, corr, membership) - sizes
+    homogeneity = torch.where(pairs > 0, total / pairs.clamp_min(1), torch.ones_like(total))
+    denom = pairs.sum(-1)
+    eta = torch.where(denom > 0, total.sum(-1) / denom.clamp_min(1), torch.ones_like(denom))
+    mean = sizes.sum(-1) / count
+    variance = ((sizes - mean[:, None]).square() * valid).sum(-1) / count
+    cv = variance.sqrt() / mean.clamp_min(1e-8)
+    q = torch.stack([count / membership.shape[-1], eta, cv], -1)
+    return q, sizes, homogeneity
+
+
+class StructureScaler(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(3))
+        self.register_buffer("scale", torch.ones(3))
+        self.register_buffer("fitted", torch.tensor(False))
+
+    @torch.no_grad()
+    def fit(self, training_q):
+        q = training_q.reshape(-1, 3)
+        if not len(q) or not torch.isfinite(q).all():
+            raise ValueError("Invalid training structure features")
+        self.mean.copy_(q.mean(0))
+        std = q.std(0, unbiased=False)
+        self.scale.copy_(torch.where(std < 1e-6, torch.ones_like(std), std))
+        self.fitted.fill_(True)
+
+    def forward(self, q):
+        if not self.fitted:
+            raise RuntimeError("Fit structure scaler on training subjects first")
+        return (q-self.mean)/self.scale
+
+
+class GranuleAwareFusion(nn.Module):
+    def __init__(self, dimension, mode="structure", count=3, features=(0, 1, 2)):
+        super().__init__()
+        if mode not in ("structure", "attention", "mean", "max", "concat"):
+            raise ValueError("Unknown fusion mode")
+        self.mode, self.features = mode, tuple(features)
+        if not self.features or any(i not in (0, 1, 2) for i in self.features):
+            raise ValueError("Structure indices must be selected from 0,1,2")
+        if mode in ("structure", "attention"):
+            self.z_map = nn.Linear(dimension, dimension)
+            self.score = nn.Linear(dimension, 1, bias=False)
+        if mode == "structure":
+            self.q_map = nn.Linear(len(features), dimension, bias=False)
+        if mode == "concat":
+            self.project = nn.Linear(count * dimension, dimension)
+
+    def forward(self, z, q):
+        if self.mode == "max":
+            return z.max(1).values, None
+        if self.mode == "concat":
+            return self.project(z.flatten(1)), None
+        if self.mode == "mean":
+            weights = z.new_full(z.shape[:2], 1 / z.shape[1])
+        else:
+            hidden = self.z_map(z)
+            if self.mode == "structure":
+                hidden = hidden + self.q_map(q[..., list(self.features)])
+            weights = self.score(hidden.tanh()).squeeze(-1).softmax(1)
+        return (weights[..., None] * z).sum(1), weights
+
+
+class MWGBGT(nn.Module):
+    def __init__(self, config, fusion="structure", ratio=.5, count=3,
+                 fixed_granules=False, full_series=False, structure_indices=(0, 1, 2)):
+        super().__init__()
+        m = config.model
+        if list(m.pooling) != [False, True] or m.pooling_strategy != "granule_aware":
+            raise ValueError("Use two-stage GBGT with final granule-aware pooling")
+        if not m.use_dynamic_granules or not m.use_granular or m.max_granules < 2**m.dyn_max_split_depth:
+            raise ValueError("Require dynamic granules and enough slots for every leaf")
+        if m.pos_encoding not in ("granular", "rrwp", "identity"):
+            raise ValueError("Invalid positional encoding (granule is not granular)")
+        width = config.dataset.node_sz + (m.granular_walk_length if m.pos_encoding == "granular" and not m.use_multi_pe else m.pos_embed_dim)
+        if width % m.lim_nhead:
+            raise ValueError("ROI + positional feature width must be divisible by the attention head count")
+        if any(m.get(k, False) for k in ("use_soft_granules", "use_task_adaptive_granule_refinement", "dyn_use_dual_view", "use_granule_reg")):
+            raise ValueError("This experiment uses hard time-series granules without extra objectives")
+        self.encoder = BrainNetworkBallTransformer(config)
+        # Keep the existing classifier and infer its actual input dimension.
+        self.classifier = self.encoder.fc
+        first_linear = next(x for x in self.classifier.modules() if isinstance(x, nn.Linear))
+        dimension = first_linear.in_features
+        self.encoder.fc = nn.Identity()
+        self.full_series, self.fixed_granules = full_series, fixed_granules
+        self.ratio, self.count = (1., 1) if full_series else (ratio, count)
+        self.scaler = StructureScaler()
+        self.fusion = GranuleAwareFusion(dimension, "mean" if full_series else fusion,
+                                         self.count, structure_indices)
+
+    @torch.no_grad()
+    def prepare(self, series):
+        # Ragged sequences are processed individually: no padding or truncation.
+        device = next(self.parameters()).device
+        records = []
+        constructor = self.encoder.dynamic_constructor.constructor
+        for raw in series:
+            ts = torch.as_tensor(raw, dtype=torch.float32, device=device).unsqueeze(0)
+            fixed = constructor(pearson(ts), time_series=ts) if self.fixed_granules else None
+            bounds = window_bounds(ts.shape[-1], self.ratio, self.count)
+            windows = []
+            for start, end in bounds:
+                view = ts[..., start:end]
+                corr = pearson(view)
+                mask, sizes = fixed if fixed is not None else constructor(corr, time_series=view)
+                q, sizes, homogeneity = structure_features(mask, corr)
+                windows.append({"ts": view, "corr": corr, "mask": mask, "sizes": sizes,
+                                "q": q, "homogeneity": homogeneity, "bounds": (start, end)})
+            records.append(windows)
+        return records
+
+    def forward_prepared(self, records):
+        outputs, penalties, all_q = [], [], []
+        for windows in records:
+            features, losses, qs = [], [], []
+            for w in windows:
+                out = self.encoder(w["ts"], w["corr"], corr_matrix=w["corr"],
+                    return_features=True, cache_granules=False, supplied_granules=(w["mask"], w["sizes"]))
+                features.append(out["graph_features"])
+                qs.append(w["q"])
+                terms = [layer.loss(a) for layer, a in zip(self.encoder.attention_list, out["assignments"])
+                         if a is not None and layer.is_pooling_enabled()]
+                losses.append(torch.stack(terms).sum() if terms else features[-1].sum()*0)
+            outputs.append(torch.stack(features, 1))
+            all_q.append(torch.stack(qs, 1))
+            penalties.append(torch.stack(losses).mean())
+        z, q = torch.cat(outputs), torch.cat(all_q)
+        normalized = self.scaler(q) if self.fusion.mode == "structure" else q
+        fused, weights = self.fusion(z, normalized)
+        return {"logits": self.classifier(fused), "weights": weights, "q": q,
+                "window_features": z, "pooling_loss": torch.stack(penalties).mean()}
+
+    def forward(self, series):
+        return self.forward_prepared(self.prepare(series))

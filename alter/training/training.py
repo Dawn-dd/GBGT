@@ -26,6 +26,7 @@ class Train:
         self.config = cfg
         self.logger = logger
         self.model = model
+        self.device = next(model.parameters()).device
         self.logger.info(f'#model params: {count_params(self.model)}')
         self.train_dataloader, self.val_dataloader, self.test_dataloader = dataloaders
         self.epochs = cfg.training.epochs
@@ -37,6 +38,9 @@ class Train:
         self.save_path = Path(cfg.log_path) / cfg.unique_id
         self.save_learnable_graph = cfg.save_learnable_graph
         self.num_classes = getattr(cfg.dataset, 'num_classes', 2)
+
+        if hasattr(self.model, 'fit_training_data'):
+            self.model.fit_training_data(self.train_dataloader)
 
         self.init_meters()
 
@@ -62,14 +66,14 @@ class Train:
             lr_scheduler.update(optimizer=optimizer, step=self.current_step)
 
             time_series, node_feature, label, sample_id = \
-                time_series.cuda(), node_feature.cuda(), label.cuda(), sample_id.cuda()
+                time_series.to(self.device), node_feature.to(self.device), label.to(self.device), sample_id.to(self.device)
 
             # 保留原始标签用于计算准确率
             label_orig = label.clone()
 
             if self.config.preprocess.continus:
                 time_series, node_feature, label = continus_mixup_data(
-                    time_series, node_feature, y=label)
+                    time_series, node_feature, y=label, device=self.device)
 
             # 前向传播：兼容返回 (logits,) / (logits, assignments) / (logits, x, assignments) 等格式
             output = self.model(
@@ -113,7 +117,7 @@ class Train:
 
         for time_series, node_feature, label, sample_id in dataloader:
             time_series, node_feature, label, sample_id = \
-                time_series.cuda(), node_feature.cuda(), label.cuda(), sample_id.cuda()
+                time_series.to(self.device), node_feature.to(self.device), label.to(self.device), sample_id.to(self.device)
 
             with torch.no_grad():
                 output_raw = self.model(
@@ -173,7 +177,7 @@ class Train:
         for time_series, node_feature, label, sample_id in self.test_dataloader:
             label = label.long()
             time_series, node_feature, label, sample_id = \
-                time_series.cuda(), node_feature.cuda(), label.cuda(), sample_id.cuda()
+                time_series.to(self.device), node_feature.to(self.device), label.to(self.device), sample_id.to(self.device)
             output_raw = self.model(time_series, node_feature, sample_ids=sample_id)
             if isinstance(output_raw, tuple) and len(output_raw) >= 2:
                 learable_matrix = output_raw[1]
@@ -197,7 +201,7 @@ class Train:
     def train(self):
         training_process = []
         self.current_step = 0
-        best_val_auc = 0.0
+        best_val_auc = float('-inf')
         best_test_result = None
         best_test_accuracy = 0.0
         best_epoch = 0
