@@ -111,6 +111,10 @@ class MWGBGT(nn.Module):
                  fixed_granules=False, full_series=False, structure_indices=(0, 1, 2)):
         super().__init__()
         m = config.model
+        self.preparation_device = m.get('preparation_device', 'cpu')
+        self.encoder_batch_size = int(m.get('encoder_batch_size', 16))
+        if self.encoder_batch_size < 1:
+            raise ValueError('encoder_batch_size must be positive')
         self.constant_roi_policy = m.get("constant_roi_policy", "mask")
         if self.constant_roi_policy not in ("mask", "error"):
             raise ValueError("constant_roi_policy must be mask or error")
@@ -141,7 +145,7 @@ class MWGBGT(nn.Module):
     @torch.no_grad()
     def prepare(self, series):
         # Ragged sequences are processed individually: no padding or truncation.
-        device = next(self.parameters()).device
+        device = next(self.parameters()).device if self.preparation_device == 'model' else torch.device(self.preparation_device)
         records = []
         constructor = self.encoder.dynamic_constructor.constructor
         def graph(ts):
@@ -178,7 +182,7 @@ class MWGBGT(nn.Module):
             records.append(windows)
         return records
 
-    def forward_prepared(self, records):
+    def forward_prepared_sequential(self, records):
         outputs, penalties, all_q = [], [], []
         for windows in records:
             features, losses, qs = [], [], []
@@ -210,3 +214,46 @@ class MWGBGT(nn.Module):
 
     def forward(self, series):
         return self.forward_prepared(self.prepare(series))
+
+    def forward_prepared(self, records):
+        """Batch compatible windows; keep DEC targets separate for each window."""
+        device = next(self.parameters()).device
+        if not records or any(len(r) != self.count for r in records):
+            raise ValueError('Expected a nonempty batch with the configured window count')
+        flat = [w for r in records for w in r]
+        groups = {}
+        features = [None] * len(flat)
+        losses = [None] * len(flat)
+        for i, w in enumerate(flat):
+            valid = tuple(w['valid_nodes'][0].detach().cpu().tolist())
+            if not any(valid):
+                features[i] = next(self.parameters()).new_zeros((1, self.feature_dimension))
+                losses[i] = features[i].sum()
+                continue
+            key = (valid, w['mask'].shape[1], w['ts'].shape[-1])
+            groups.setdefault(key, []).append(i)
+        for indices in groups.values():
+            for start in range(0, len(indices), self.encoder_batch_size):
+                chosen = indices[start:start+self.encoder_batch_size]
+                packed = {k: torch.cat([flat[i][k] for i in chosen]).to(device)
+                          for k in ('ts', 'corr', 'mask', 'sizes', 'valid_nodes')}
+                out = self.encoder(packed['ts'], packed['corr'], corr_matrix=packed['corr'],
+                                   return_features=True, cache_granules=False,
+                                   supplied_granules=(packed['mask'], packed['sizes']),
+                                   valid_nodes=packed['valid_nodes'])
+                for row, index in enumerate(chosen):
+                    features[index] = out['graph_features'][row:row+1]
+                    terms = []
+                    for layer, assignment in zip(self.encoder.attention_list, out['assignments']):
+                        if assignment is not None and layer.is_pooling_enabled():
+                            a = assignment[row]
+                            terms.append(layer.loss(a[a.sum(-1) > 0].unsqueeze(0)))
+                    losses[index] = torch.stack(terms).sum() if terms else features[index].sum()*0
+        z = torch.cat(features).reshape(len(records), self.count, -1)
+        q = torch.cat([w['q'] for w in flat]).reshape(len(records), self.count, 3).to(device)
+        valid_counts = torch.cat([w['valid_nodes'].sum(-1) for w in flat]).reshape(len(records), self.count).to(device)
+        normalized = self.scaler(q) if self.fusion.mode == 'structure' else q
+        fused, weights = self.fusion(z, normalized, valid_counts > 0)
+        return {'logits': self.classifier(fused), 'weights': weights, 'q': q,
+                'window_valid': valid_counts > 0, 'valid_roi_counts': valid_counts,
+                'window_features': z, 'pooling_loss': torch.stack(losses).mean()}

@@ -10,3 +10,8 @@ structure_indices: [0, 1, 2]
 # auto supports ABIDE [B,N,T] and existing ADHD/ADNI loaders [B,T,N].
 input_layout: auto
 dec_loss_weight: 1.0
+preparation_device: cpu
+cpu_threads: 4
+encoder_batch_size: 16
+cache_records: 2048
+progress_every: 10

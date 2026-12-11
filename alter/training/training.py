@@ -59,7 +59,7 @@ class Train:
     def train_per_epoch(self, optimizer, lr_scheduler):
         self.model.train()
 
-        for time_series, node_feature, label, sample_id in self.train_dataloader:
+        for batch_index, (time_series, node_feature, label, sample_id) in enumerate(self.train_dataloader, 1):
             label = label.float()
             self.current_step += 1
 
@@ -106,6 +106,10 @@ class Train:
 
             top1 = accuracy(logits, label_orig.argmax(dim=1))[0]
             self.train_accuracy.update_with_weight(top1, label.shape[0])
+            interval = self.config.model.get('progress_every', 0)
+            if interval and (batch_index % interval == 0 or batch_index == len(self.train_dataloader)):
+                self.logger.info('Train batch %s/%s | Loss %.4f | Accuracy %.2f%%',
+                                 batch_index, len(self.train_dataloader), self.train_loss.avg, self.train_accuracy.avg)
             # wandb.log({"LR": lr_scheduler.lr,
             #            "Iter loss": loss.item()})
 
@@ -209,6 +213,8 @@ class Train:
 
         for epoch in range(self.epochs):
             self.reset_meters()
+            if self.config.model.get('progress_every', 0):
+                self.logger.info('Epoch %s/%s: training started', epoch+1, self.epochs)
 
             # Anneal Gumbel-Softmax temperature for soft granule assignment
             if hasattr(self.model, 'anneal_tau'):
@@ -221,9 +227,13 @@ class Train:
                     self.model.dynamic_constructor.reset_cache()
 
             self.train_per_epoch(self.optimizers[0], self.lr_schedulers[0])
+            if self.config.model.get('progress_every', 0):
+                self.logger.info('Epoch %s/%s: validation started', epoch+1, self.epochs)
             val_result = self.test_per_epoch(self.val_dataloader,
                                              self.val_loss, self.val_accuracy)
 
+            if self.config.model.get('progress_every', 0):
+                self.logger.info('Epoch %s/%s: test evaluation started', epoch+1, self.epochs)
             test_result = self.test_per_epoch(self.test_dataloader,
                                               self.test_loss, self.test_accuracy)
 

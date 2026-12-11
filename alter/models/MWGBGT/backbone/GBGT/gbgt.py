@@ -545,8 +545,8 @@ class BrainNetworkBallTransformer(BaseModel):
             if valid_nodes is not None and not valid_nodes.all():
                 # MWGBGT encodes one window at a time. Remove invalid tokens from
                 # attention, then pad zeros for the fixed-size DEC encoder.
-                if bz != 1 or not valid_nodes.any():
-                    raise ValueError("Masked encoding requires one nonempty window")
+                if not valid_nodes.any() or not torch.equal(valid_nodes, valid_nodes[:1].expand_as(valid_nodes)):
+                    raise ValueError("Masked batch requires identical nonempty validity patterns")
                 indices = valid_nodes[0].nonzero(as_tuple=True)[0]
                 compact = node_feature[:, indices]
                 if isinstance(atten, (GranularBGABlock, CrossGranularBGABlock)):
