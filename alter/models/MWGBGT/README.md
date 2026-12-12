@@ -66,7 +66,9 @@ ADHD/ADNI 分别使用 `dataset=ADHD`、`dataset=ADNI`。保持原 loader 的 NP
 
 相同 ROI 有效性掩码、窗口长度和粒球数量的窗口会分组编码，`encoder_batch_size=16` 控制每次编码的最大窗口数；显存不足时可改为 4 或 8。每个窗口的 DEC 目标与损失仍独立计算，避免不同样本互相影响聚类目标。`preparation_device=model` 可恢复在模型设备上做预处理，主要用于对照检查。
 
-训练开始前会显示窗口准备进度，每 15 秒或准备结束时更新。`progress_every=10` 表示每 10 个训练批次报告一次进度，并提示训练、验证和测试阶段；设为 0 可关闭批次提示。`training records=...; no records removed` 仅表示训练前统计量准备完成，并非最终结果。
+默认 `progress_every=0`，关闭批次及阶段提示；窗口准备进度和样本掩码统计改为 DEBUG 日志。正常 INFO 日志仅保留每轮指标、早停及最终最佳结果。需要批次提示时可设置 `model.progress_every=10`。
+
+默认 `model.early_stopping_patience=15`：验证 AUC 连续 15 轮未超过历史最佳值时停止。每次改善立即保存 `best_model.pt`，结束后恢复最佳权重并保存为 `model.pt`。设置为 0 可关闭早停。训练配置中的 `training.early_stopping_patience`（若显式提供）优先。早停保持原学习率调度总长度，不按提前结束的轮数重算学习率；它不保证训练准确率低于 100%，也不保证提升验证或测试成绩。
 
 速度检查：`python -m tools.benchmark_mwgbgt`。该脚本只测 CPU 上缓存预热后的推理时间，不代表 GPU 训练时间或模型分类性能。
 

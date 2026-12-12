@@ -23,6 +23,7 @@ reduction/readout but does not add dropout to the default classifier.
 All new settings are opt-in; old architecture defaults remain unchanged. Start a
 fresh run: compact weights have different shapes from original checkpoints.
 Sample retention and original training/dataset interfaces remain unchanged.
-Select checkpoints/settings by validation AUC, not test metrics. No early stopping
-is added by this change. Compare the best validation AUC with the previous run;
+Select checkpoints/settings by validation AUC, not test metrics. Current MWGBGT
+defaults stop after 15 epochs without improvement (`model.early_stopping_patience`).
+Compare the best validation AUC with the previous run;
 epochs 13–18 alone do not establish whether the previous run improved overall.

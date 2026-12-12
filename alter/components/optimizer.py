@@ -46,7 +46,7 @@ def get_param_group_no_wd(model: torch.nn.Module, match_rule: str = None, except
             param_group_normal.append(p)
 
     params_length = len(param_group_normal) + len(param_group_no_wd)
-    logging.info(f'Parameters [no weight decay] length [{params_length}]')
+    logging.debug(f'Parameters [no weight decay] length [{params_length}]')
     return [{'params': param_group_normal}, {'params': param_group_no_wd, 'weight_decay': 0.0}], type2num
 
 
@@ -62,7 +62,7 @@ def optimizer_factory(model: torch.nn.Module, optimizer_config: DictConfig) -> t
                                           except_rule=optimizer_config.except_rule)
     else:
         params = list(model.parameters())
-        logging.info(f'Parameters [normal] length [{len(params)}]')
+        logging.debug(f'Parameters [normal] length [{len(params)}]')
 
     parameters['params'] = params
 

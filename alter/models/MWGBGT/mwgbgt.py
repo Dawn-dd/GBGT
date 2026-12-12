@@ -83,7 +83,7 @@ class MWGBGT(MultiWindowEncoder):
         self._prepared_cache.clear()
         started = time.perf_counter()
         logger = logging.getLogger(__name__)
-        logger.info('MWGBGT preparing training windows on %s: 0/%s records', self.preparation_device, len(loader.dataset))
+        logger.debug('MWGBGT preparing training windows on %s: 0/%s records', self.preparation_device, len(loader.dataset))
         last_log = started
         records_seen = affected = empty_windows = 0
         for time_series, _node_feature, _label, _sample_ids in loader:
@@ -97,13 +97,13 @@ class MWGBGT(MultiWindowEncoder):
                     else:
                         empty_windows += 1
             if time.perf_counter()-last_log >= 15 or records_seen == len(loader.dataset):
-                logger.info('MWGBGT preparation %s/%s records, %.1fs', records_seen, len(loader.dataset), time.perf_counter()-started)
+                logger.debug('MWGBGT preparation %s/%s records, %.1fs', records_seen, len(loader.dataset), time.perf_counter()-started)
                 last_log = time.perf_counter()
         if not records_seen:
             raise ValueError("Cannot fit structure statistics on an empty training set")
         if not qs:
             qs = [self.scaler.mean.new_zeros((1, 3))]
-        logging.getLogger(__name__).info(
+        logging.getLogger(__name__).debug(
             'MWGBGT training records=%s, records with masked ROI=%s, empty windows=%s; no records removed',
             records_seen, affected, empty_windows)
         self.scaler.fit(torch.cat(qs))

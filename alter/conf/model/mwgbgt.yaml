@@ -14,4 +14,6 @@ preparation_device: cpu
 cpu_threads: 4
 encoder_batch_size: 16
 cache_records: 2048
-progress_every: 10
+progress_every: 0
+# Stop after this many epochs without a higher validation AUC; 0 disables it.
+early_stopping_patience: 15

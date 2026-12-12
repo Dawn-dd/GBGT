@@ -5,6 +5,7 @@ defaults:
   - training: basic_training
   - datasz: 100p
   - preprocess: mixup
+  - _self_
 
 repeat_time: 1     #10
 seed: 42

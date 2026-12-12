@@ -27,9 +27,13 @@ class Train:
         self.logger = logger
         self.model = model
         self.device = next(model.parameters()).device
-        self.logger.info(f'#model params: {count_params(self.model)}')
+        self.logger.debug(f'#model params: {count_params(self.model)}')
         self.train_dataloader, self.val_dataloader, self.test_dataloader = dataloaders
         self.epochs = cfg.training.epochs
+        self.early_stopping_patience = int(cfg.training.get(
+            'early_stopping_patience', cfg.model.get('early_stopping_patience', 0)))
+        if self.early_stopping_patience < 0:
+            raise ValueError('early_stopping_patience must be nonnegative')
         self.total_steps = cfg.total_steps
         self.optimizers = optimizers
         self.lr_schedulers = lr_schedulers
@@ -212,6 +216,7 @@ class Train:
         best_test_accuracy = 0.0
         best_epoch = 0
         best_model_state = None
+        epochs_without_improvement = 0
 
         for epoch in range(self.epochs):
             self.reset_meters()
@@ -273,6 +278,12 @@ class Train:
                 best_test_accuracy = self.test_accuracy.avg
                 best_epoch = epoch
                 best_model_state = {k: v.cpu().clone() for k, v in self.model.state_dict().items()}
+                epochs_without_improvement = 0
+                # Persist immediately so interruption does not lose the best model.
+                self.save_path.mkdir(exist_ok=True, parents=True)
+                torch.save(best_model_state, self.save_path / 'best_model.pt')
+            else:
+                epochs_without_improvement += 1
 
             training_process.append({
                 "Epoch": epoch,
@@ -289,6 +300,12 @@ class Train:
                 "Val AUC": val_result[0],
                 "Val Loss": self.val_loss.avg,
             })
+
+            if (self.early_stopping_patience > 0
+                    and epochs_without_improvement >= self.early_stopping_patience):
+                self.logger.info('Early stopping at epoch %s: validation AUC has not improved for %s epochs',
+                                 epoch, self.early_stopping_patience)
+                break
 
         # Report best result
         if best_test_result is not None:
