@@ -39,6 +39,9 @@ class Train:
         self.lr_schedulers = lr_schedulers
         label_smoothing = getattr(cfg.training, 'label_smoothing', 0.0)
         self.loss_fn = torch.nn.CrossEntropyLoss(reduction='sum', label_smoothing=label_smoothing)
+        self.loss_reference_batch_size = getattr(model, 'loss_reference_batch_size', None)
+        if self.loss_reference_batch_size is not None and self.loss_reference_batch_size <= 0:
+            raise ValueError('loss_reference_batch_size must be positive')
         self.save_path = Path(cfg.log_path) / cfg.unique_id
         self.save_learnable_graph = cfg.save_learnable_graph
         self.num_classes = getattr(cfg.dataset, 'num_classes', 2)
@@ -101,11 +104,21 @@ class Train:
                 dec_loss = torch.tensor(0.0, device=cls_loss.device)
                 dec_w = 0.0
 
-            loss = cls_loss + dec_w * dec_loss
+            if self.loss_reference_batch_size is not None:
+                # MWGBGT returns a per-record/window mean DEC loss. Both terms
+                # must have a fixed relative weight, even on a short final batch.
+                reference = self.loss_reference_batch_size
+                mean_loss = cls_loss / label.shape[0] + dec_w * dec_loss / reference
+                # Retain historical full-batch gradient magnitude and Adam's
+                # weight-decay balance instead of silently rescaling by 16.
+                loss = reference * mean_loss
+                reported_loss = mean_loss
+            else:
+                # Preserve other models' existing loss contracts.
+                loss = cls_loss + dec_w * dec_loss
+                reported_loss = loss / label.shape[0]
 
-            # CE uses reduction='sum'. Report the objective per sample without
-            # changing the established backward objective or DEC weighting.
-            self.train_loss.update_with_weight(loss.item() / label.shape[0], label.shape[0])
+            self.train_loss.update_with_weight(reported_loss.item(), label.shape[0])
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()

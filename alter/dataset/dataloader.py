@@ -33,7 +33,7 @@ def init_dataloader(cfg: DictConfig,
 
     train_dataset, val_dataset, test_dataset = utils.random_split(
         dataset, [train_length, val_length, test_length],
-        generator=torch.Generator().manual_seed(42))
+        generator=torch.Generator().manual_seed(cfg.get('seed', 42)))
     train_dataloader = utils.DataLoader(
         train_dataset, batch_size=cfg.dataset.batch_size, shuffle=True, drop_last=cfg.dataset.drop_last)
 

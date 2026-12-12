@@ -70,7 +70,17 @@ ADHD/ADNI 分别使用 `dataset=ADHD`、`dataset=ADNI`。保持原 loader 的 NP
 
 默认 `model.early_stopping_patience=15`：验证 AUC 连续 15 轮未超过历史最佳值时停止。每次改善立即保存 `best_model.pt`，结束后恢复最佳权重并保存为 `model.pt`。设置为 0 可关闭早停。训练配置中的 `training.early_stopping_patience`（若显式提供）优先。早停保持原学习率调度总长度，不按提前结束的轮数重算学习率；它不保证训练准确率低于 100%，也不保证提升验证或测试成绩。
 
-### 学习率周期对照
+### 损失尺度修复
+
+MWGBGT 使用固定 `loss_reference_batch_size=16`，不随实际批大小改变。
+日志中的训练损失为 `CE_mean + dec_loss_weight / 16 * DEC_mean`；
+反向传播使用上述损失乘以 16。这样默认权重下，16 样本批次与原公式
+`CE_sum + DEC_mean` 数学等价，保留原梯度尺度及权重衰减的相对尺度；
+不足 16 样本的末批也使用相同的 CE/DEC 比例。不要随 batch_size 修改该参考值。
+验证和测试仍报告每样本平均交叉熵。其他模型原有的损失接口保持不变。
+此修复保证目标权重一致，不代表不同批大小的优化轨迹相同，也不保证提高 AUC。
+
+### 学习率周期设置
 
 `optimizer.0.lr_scheduler.decay_epochs=null` 保留原衰减周期；设为 `30` 时，余弦学习率在第 30 轮结束达到目标值，随后保持目标值，不会重新上升。最大训练轮数和早停独立控制。此项是待验证的实验选项，不是已证实能提高 AUC 的修复。
 

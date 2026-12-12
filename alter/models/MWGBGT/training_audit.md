@@ -1,5 +1,12 @@
 # Training audit (2026-12-12)
 
+Update after this audit: MWGBGT now uses a fixed reference batch size of 16.
+The reported objective is CE_mean + dec_loss_weight / 16 * DEC_mean, and backward
+uses 16 times that objective. Full reference batches retain the original objective;
+short batches no longer alter the CE/DEC balance. Other models retain their original
+loss contracts. The nonstratified split now also respects cfg.seed.
+The audit below describes the preceding revision.
+
 Confirmed defect: the original trainer used summed cross entropy, then treated
 that batch sum as a per-sample mean when updating its weighted loss meter.
 The displayed loss depended on batch size and weighted short final batches

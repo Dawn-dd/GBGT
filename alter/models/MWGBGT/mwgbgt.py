@@ -16,6 +16,11 @@ class MWGBGT(MultiWindowEncoder):
         # Dimension-dependent defaults work for ABIDE, ADHD and ADNI.
         effective = OmegaConf.merge(make_config(nodes, classes), config)
         m = effective.model
+        # Preserve the old 16-record objective scale while making CE/DEC balance
+        # independent of actual batch length (including the final short batch).
+        self.loss_reference_batch_size = int(m.get('loss_reference_batch_size', 16))
+        if self.loss_reference_batch_size < 1:
+            raise ValueError('loss_reference_batch_size must be positive')
         super().__init__(effective, fusion=m.get("fusion", "structure"),
                          ratio=m.get("window_ratio", .5), count=m.get("windows", 3),
                          fixed_granules=m.get("fixed_granules", False),
