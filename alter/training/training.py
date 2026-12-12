@@ -99,7 +99,9 @@ class Train:
 
             loss = cls_loss + dec_w * dec_loss
 
-            self.train_loss.update_with_weight(loss.item(), label.shape[0])
+            # CE uses reduction='sum'. Report the objective per sample without
+            # changing the established backward objective or DEC weighting.
+            self.train_loss.update_with_weight(loss.item() / label.shape[0], label.shape[0])
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -134,7 +136,7 @@ class Train:
 
                 label = label.float()
                 loss = self.loss_fn(output, label)
-                loss_meter.update_with_weight(loss.item(), label.shape[0])
+                loss_meter.update_with_weight(loss.item() / label.shape[0], label.shape[0])
 
                 top1 = accuracy(output, label.argmax(dim=1))[0]
                 acc_meter.update_with_weight(top1, label.shape[0])
@@ -247,7 +249,7 @@ class Train:
                 f'Test AUC:{test_result[0]:.4f}',
                 f'Test Sen:{test_result[-1]:.4f}',
                 f'Test Spe:{test_result[-2]:.4f}',
-                f'LR:{self.lr_schedulers[0].lr:.4f}'
+                f'LR:{self.lr_schedulers[0].lr:.3e}'
             ]))
 
             wandb.log({
