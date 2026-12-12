@@ -248,6 +248,7 @@ class Train:
                 f'Epoch[{epoch}/{self.epochs}]',
                 f'Train Loss:{self.train_loss.avg: .3f}',
                 f'Train Accuracy:{self.train_accuracy.avg: .3f}%',
+                f'Val Loss:{self.val_loss.avg: .3f}',
                 f'Test Loss:{self.test_loss.avg: .3f}',
                 f'Test Accuracy:{self.test_accuracy.avg: .3f}%',
                 f'Val AUC:{val_result[0]:.4f}',

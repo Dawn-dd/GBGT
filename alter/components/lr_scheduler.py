@@ -25,12 +25,24 @@ class LRScheduler:
         total_steps = self.training_config.total_steps
 
         assert 0 <= step <= total_steps
+        # Optional decay horizon independent of the maximum training duration.
+        # Clamp at its endpoint so cosine does not rise again after the horizon.
+        decay_epochs = lr_config.get('decay_epochs', None)
+        decay_steps = total_steps
+        if decay_epochs is not None:
+            if lr_mode not in ('cos', 'linear', 'poly'):
+                raise ValueError('decay_epochs requires cos, linear or poly scheduling')
+            decay_steps = float(decay_epochs) * self.training_config.steps_per_epoch
+            if not math.isfinite(decay_steps) or decay_steps <= 0:
+                raise ValueError('decay_epochs must be positive and finite')
+        if decay_steps <= warm_up_steps:
+            raise ValueError('Decay horizon must exceed warm-up steps')
         if step < warm_up_steps:
             current_ratio = step / warm_up_steps
             self.lr = warm_up_from + (base_lr - warm_up_from) * current_ratio
         else:
-            current_ratio = (step - warm_up_steps) / \
-                (total_steps - warm_up_steps)
+            current_ratio = min(1.0, (step - warm_up_steps) / \
+                (decay_steps - warm_up_steps))
             if lr_mode == 'step':
                 count = bisect.bisect_left(lr_config.milestones, current_ratio)
                 self.lr = base_lr * pow(lr_config.decay_factor, count)

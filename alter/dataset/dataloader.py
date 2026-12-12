@@ -21,11 +21,6 @@ def init_dataloader(cfg: DictConfig,
     else:
         test_length = int(length*(1-cfg.dataset.val_set-cfg.dataset.train_set))
 
-    with open_dict(cfg):
-        cfg.steps_per_epoch = (
-            train_length - 1) // cfg.dataset.batch_size + 1
-        cfg.total_steps = cfg.steps_per_epoch * cfg.training.epochs
-
     # 新增：为每个样本保留原始下标作为 sample_id
     all_indices = torch.arange(length, dtype=torch.long)
 
@@ -48,6 +43,11 @@ def init_dataloader(cfg: DictConfig,
     test_dataloader = utils.DataLoader(
         test_dataset, batch_size=cfg.dataset.batch_size, shuffle=True, drop_last=False)
 
+    with open_dict(cfg):
+        cfg.steps_per_epoch = len(train_dataloader)
+        cfg.total_steps = cfg.steps_per_epoch * cfg.training.epochs
+    if not cfg.steps_per_epoch:
+        raise ValueError('Empty training loader; reduce batch size or disable drop_last')
     return [train_dataloader, val_dataloader, test_dataloader]
 
 
@@ -64,11 +64,6 @@ def init_stratified_dataloader(cfg: DictConfig,
         test_length = length-train_length-val_length
     else:
         test_length = int(length*(1-cfg.dataset.val_set-cfg.dataset.train_set))
-
-    with open_dict(cfg):
-        cfg.steps_per_epoch = (
-            train_length - 1) // cfg.dataset.batch_size + 1
-        cfg.total_steps = cfg.steps_per_epoch * cfg.training.epochs
 
     all_indices = np.arange(length)  # numpy 用于sklearn
 
@@ -119,4 +114,9 @@ def init_stratified_dataloader(cfg: DictConfig,
     test_dataloader = utils.DataLoader(
         test_dataset, batch_size=cfg.dataset.batch_size, shuffle=True, drop_last=False)
 
+    with open_dict(cfg):
+        cfg.steps_per_epoch = len(train_dataloader)
+        cfg.total_steps = cfg.steps_per_epoch * cfg.training.epochs
+    if not cfg.steps_per_epoch:
+        raise ValueError('Empty training loader; reduce batch size or disable drop_last')
     return [train_dataloader, val_dataloader, test_dataloader]

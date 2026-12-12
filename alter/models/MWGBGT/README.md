@@ -70,6 +70,16 @@ ADHD/ADNI 分别使用 `dataset=ADHD`、`dataset=ADNI`。保持原 loader 的 NP
 
 默认 `model.early_stopping_patience=15`：验证 AUC 连续 15 轮未超过历史最佳值时停止。每次改善立即保存 `best_model.pt`，结束后恢复最佳权重并保存为 `model.pt`。设置为 0 可关闭早停。训练配置中的 `training.early_stopping_patience`（若显式提供）优先。早停保持原学习率调度总长度，不按提前结束的轮数重算学习率；它不保证训练准确率低于 100%，也不保证提升验证或测试成绩。
 
+### 学习率周期对照
+
+`optimizer.0.lr_scheduler.decay_epochs=null` 保留原衰减周期；设为 `30` 时，余弦学习率在第 30 轮结束达到目标值，随后保持目标值，不会重新上升。最大训练轮数和早停独立控制。此项是待验证的实验选项，不是已证实能提高 AUC 的修复。
+
+```bash
+WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false dataset.drop_last=false optimizer.0.lr_scheduler.decay_epochs=30
+```
+
+对照实验保持其余参数相同，只把 `decay_epochs` 改为 `null`。两组都使用 `dataset.drop_last=false`，确保每轮使用全部训练记录。调度步数现按实际 DataLoader 批次数计算；此前 `drop_last=true` 时仍向上取整，导致计划步数偏大。日志新增 Val Loss 供诊断，检查点和早停仍仅依据 Val AUC。不要根据测试集逐轮最高值选择配置。
+
 速度检查：`python -m tools.benchmark_mwgbgt`。该脚本只测 CPU 上缓存预热后的推理时间，不代表 GPU 训练时间或模型分类性能。
 
 原始数据存在重复记录、标签冲突、恒定 ROI。当前按保留原样本数量的方案处理恒定 ROI；所有对照应使用同一队列、同一划分和一致的无效 ROI 处理规则。原 loader 按记录划分；缺少真实受试者身份时，无法保证同一受试者不同扫描不会跨集合。掩码不会解决重复记录或标签冲突。

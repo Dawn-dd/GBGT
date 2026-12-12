@@ -8,6 +8,8 @@
     mode: cos
     base_lr: 1.0e-4
     target_lr: 1.0e-5
+    # null uses the full training duration; set e.g. 30 for a shorter horizon.
+    decay_epochs: null
 
     decay_factor: 0.1
     milestones: [0.3, 0.6, 0.9]
