@@ -28,6 +28,8 @@ class LRScheduler:
         # Optional decay horizon independent of the maximum training duration.
         # Clamp at its endpoint so cosine does not rise again after the horizon.
         decay_epochs = lr_config.get('decay_epochs', None)
+        if decay_epochs is None:
+            decay_epochs = self.training_config.get('model', {}).get('lr_decay_epochs', None)
         decay_steps = total_steps
         if decay_epochs is not None:
             if lr_mode not in ('cos', 'linear', 'poly'):

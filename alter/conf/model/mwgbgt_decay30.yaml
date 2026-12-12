@@ -1,0 +1,6 @@
+# Same model and objective as mwgbgt; only the LR decay horizon changes.
+defaults:
+  - mwgbgt
+  - _self_
+
+lr_decay_epochs: 30

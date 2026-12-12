@@ -1,9 +1,36 @@
 import math
 import pytest
 import torch
-from omegaconf import OmegaConf
+from pathlib import Path
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf, open_dict
 from alter.components.lr_scheduler import LRScheduler
 from alter.dataset.dataloader import init_dataloader, init_stratified_dataloader
+
+
+def test_named_preset_composes_and_drives_actual_scheduler():
+    config_dir = str(Path('alter/conf').resolve())
+    with initialize_config_dir(version_base=None, config_dir=config_dir):
+        baseline = compose(config_name='config', overrides=['model=mwgbgt'])
+        cfg = compose(config_name='config', overrides=['model=mwgbgt_decay30'])
+    model_cfg = OmegaConf.to_container(cfg.model)
+    assert model_cfg.pop('lr_decay_epochs') == 30
+    assert model_cfg == OmegaConf.to_container(baseline.model)
+    with open_dict(cfg):
+        cfg.steps_per_epoch = 45
+        cfg.total_steps = 9000
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.ones(1))], lr=1.)
+    scheduler = LRScheduler(cfg, cfg.optimizer[0])
+    scheduler.update(optimizer, 45)
+    assert scheduler.lr == pytest.approx(9.97534852915723e-5)
+    scheduler.update(optimizer, 450)
+    assert scheduler.lr == pytest.approx(7.75e-5)
+    scheduler.update(optimizer, 1350)
+    assert scheduler.lr == pytest.approx(1e-5)
+    # An explicit optimizer horizon takes precedence over the preset.
+    cfg.optimizer[0].lr_scheduler.decay_epochs = 200
+    scheduler.update(optimizer, 450)
+    assert scheduler.lr > 9.9e-5
 
 
 @pytest.mark.parametrize('mode', ['cos', 'linear', 'poly'])

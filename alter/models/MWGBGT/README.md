@@ -82,6 +82,18 @@ MWGBGT 使用固定 `loss_reference_batch_size=16`，不随实际批大小改变
 
 ### 学习率周期设置
 
+为避免漏加学习率参数，提供独立配置 `model=mwgbgt_decay30`。它继承
+`mwgbgt` 的全部模型参数，仅设置 `lr_decay_epochs=30`。优化器中显式的
+非空 `decay_epochs` 优先于该预设；原 `model=mwgbgt` 默认保持原周期。
+
+```bash
+WANDB_MODE=disabled python -m alter model=mwgbgt_decay30 dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false dataset.drop_last=false
+```
+
+默认参数下，第 0 轮结束 LR 约 `9.975e-05`，第 9 轮约 `7.750e-05`，
+第 29 轮达到 `1e-05`。以相同 seed、数据划分和 drop_last 设置的 `mwgbgt`
+为对照，根据验证集结果评估；未完成真实多种子实验前不声称改善泛化。
+
 `optimizer.0.lr_scheduler.decay_epochs=null` 保留原衰减周期；设为 `30` 时，余弦学习率在第 30 轮结束达到目标值，随后保持目标值，不会重新上升。最大训练轮数和早停独立控制。此项是待验证的实验选项，不是已证实能提高 AUC 的修复。
 
 ```bash
