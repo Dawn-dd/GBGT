@@ -82,3 +82,43 @@ development experiments; final performance claims require an untouched evaluatio
 set or an appropriate nested evaluation protocol. Do not relabel reused test
 results as independent confirmation. Do not claim that avoiding 100% training
 accuracy is itself evidence of improvement.
+
+## Code-informed generalization experiments
+
+Repository review: BNT and LRBGT both use a flattened dense DEC encoder,
+so copying their pooling does not remove this source of capacity. BrainHGT
+normalizes community representations with LayerNorm after residual updates.
+The new `mwgbgt_norm` borrows normalization, applying LayerNorm independently
+to each window's graph embedding before the existing structure-aware fusion.
+It is not a reproduction of BrainHGT: no anatomical prior or community
+attention is imported. Invalid windows are masked again after normalization.
+No batch statistics, labels, or validation features enter this operation.
+Original `mwgbgt` uses Identity and has unchanged parameter/state keys.
+
+`mwgbgt_dec16` is a separate, optional capacity control changing only DEC width
+from 32 to 16. Do not combine it with normalization in the first comparison.
+
+The local 1009-row ABIDE audit found identical time-series rows 261 and 500
+in different splits for seeds 1 and 2. `ABIDE_grouped` moves exact duplicates
+into a single split without deleting any records. It chooses the split already
+containing most group rows, breaking ties in train/validation/test order; it
+does not use labels or scores. Sizes may change: local seed 1 becomes
+706/101/202 and seed 2 becomes 707/99/203. This is exact-series grouping, not
+verified subject grouping or a cross-site generalization protocol. Existing
+site-only stratification remains; class ratios are not guaranteed identical.
+
+Audit the server's actual data using its existing configured path:
+
+```bash
+python -m tools.audit_mwgbgt_splits --group-exact-duplicates
+```
+
+Compare baseline and normalized model on the same grouped splits:
+
+```bash
+python -m tools.run_mwgbgt_comparison --variants baseline norm --seeds 0 1 2 --group-exact-duplicates --run
+```
+
+These are candidate changes. Software tests and duplicate checks do not
+establish an improvement in validation or test performance. Compare against
+the newly rerun baseline, not only historical metrics from different splits.

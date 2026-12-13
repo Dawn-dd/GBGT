@@ -5,6 +5,31 @@ from typing import List
 from sklearn.model_selection import StratifiedShuffleSplit
 import numpy as np
 import torch.nn.functional as F
+import hashlib
+
+
+def group_exact_series(series, split_indices):
+    """Keep identical series together, retaining every row and its original ID.
+
+    Assign a duplicate group to the split containing most of its rows; ties use
+    train/validation/test order. This uses neither labels nor model performance.
+    Split sizes may change slightly. Near duplicates are not detected.
+    """
+    owners = {int(i): split for split, ids in enumerate(split_indices) for i in ids}
+    groups = {}
+    for i in sorted(owners):
+        row = series[i].detach().cpu().contiguous().numpy()
+        digest = hashlib.sha256(row.tobytes()).hexdigest()
+        groups.setdefault(digest, []).append(i)
+    for ids in groups.values():
+        counts = [sum(owners[i] == split for i in ids) for split in range(len(split_indices))]
+        target = max(range(len(counts)), key=lambda split: counts[split])
+        for i in ids:
+            owners[i] = target
+    # Preserve original row ordering wherever possible.
+    order = [int(i) for indices in split_indices for i in indices]
+    return [np.array([i for i in order if owners[i] == split], dtype=np.int64)
+            for split in range(len(split_indices))]
 
 
 def init_dataloader(cfg: DictConfig,
@@ -87,6 +112,16 @@ def init_stratified_dataloader(cfg: DictConfig,
             valid_index], final_pearson_val_test[valid_index], labels_val_test[valid_index]
         indices_test = indices_val_test[test_index]
         indices_val = indices_val_test[valid_index]
+
+    if cfg.dataset.get('group_exact_duplicates', False):
+        indices_train, indices_val, indices_test = group_exact_series(
+            final_timeseires, [indices_train, indices_val, indices_test])
+        final_timeseires_train, final_pearson_train, labels_train = (
+            final_timeseires[indices_train], final_pearson[indices_train], labels[indices_train])
+        final_timeseires_val, final_pearson_val, labels_val = (
+            final_timeseires[indices_val], final_pearson[indices_val], labels[indices_val])
+        final_timeseires_test, final_pearson_test, labels_test = (
+            final_timeseires[indices_test], final_pearson[indices_test], labels[indices_test])
 
     train_dataset = utils.TensorDataset(
         final_timeseires_train,

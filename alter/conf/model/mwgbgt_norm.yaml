@@ -1,0 +1,5 @@
+# BrainHGT-inspired per-window normalization; no other hyperparameter changes.
+defaults:
+  - mwgbgt
+  - _self_
+window_layer_norm: true

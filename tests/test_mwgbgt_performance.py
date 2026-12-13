@@ -1,4 +1,5 @@
 import torch
+import pytest
 from omegaconf import OmegaConf
 from alter.models.MWGBGT import MWGBGT
 
@@ -8,9 +9,10 @@ def build(**options):
                                    'model': {'dyn_min_granule_size': 2, 'cpu_threads': 2, **options}}))
 
 
-def test_batched_matches_sequential_outputs_losses_and_gradients():
+@pytest.mark.parametrize('normalize', [False, True])
+def test_batched_matches_sequential_outputs_losses_and_gradients(normalize):
     torch.manual_seed(23)
-    model = build().eval()  # Disable dropout for a mathematical equivalence check.
+    model = build(window_layer_norm=normalize).eval()  # Disable dropout for equivalence.
     x = torch.randn(5, 12, 40)
     x[:2, 0] = 0  # Same masked pattern must support batching too.
     x[2, 2] = 1   # A different pattern goes into another compatible group.
@@ -22,6 +24,8 @@ def test_batched_matches_sequential_outputs_losses_and_gradients():
     gradients = {n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None}
     model.zero_grad(set_to_none=True)
     fast = model.forward_prepared(records)
+    assert torch.count_nonzero(fast['window_features'][4]) == 0
+    assert torch.count_nonzero(fast['weights'][4]) == 0
     for key in ('logits', 'window_features', 'weights', 'pooling_loss'):
         torch.testing.assert_close(fast[key], slow[key], rtol=1e-4, atol=1e-5)
     (fast['logits'].square().mean()+fast['pooling_loss']).backward()

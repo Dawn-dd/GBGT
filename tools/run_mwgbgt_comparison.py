@@ -23,12 +23,14 @@ VARIANTS = {
     'mean': 'mwgbgt_mean',
     'full': 'mwgbgt_full',
     'long_window': 'mwgbgt_long_window',
+    'dec16': 'mwgbgt_dec16',
+    'norm': 'mwgbgt_norm',
 }
 
 
-def command(variant, seed, dataset, output):
+def command(variant, seed, dataset, output, grouped=False):
     return [sys.executable, '-m', 'alter', 'model=' + VARIANTS[variant],
-            'dataset=ABIDE',
+            'dataset=ABIDE_grouped' if grouped else 'dataset=ABIDE',
             *(['dataset.path=' + json.dumps(dataset.as_posix(), ensure_ascii=False)]
               if dataset is not None else []),
             'seed=' + str(seed), 'repeat_time=1', 'preprocess.continus=false',
@@ -78,6 +80,8 @@ def main():
                         help='Optional data path; by default use the original ABIDE configuration')
     parser.add_argument('--output', default='result/mwgbgt_comparison')
     parser.add_argument('--run', action='store_true')
+    parser.add_argument('--group-exact-duplicates', action='store_true',
+                        help='Keep identical time series within one split; retain all rows')
     args = parser.parse_args()
     if len(set(args.variants)) != len(args.variants) or len(set(args.seeds)) != len(args.seeds):
         parser.error('Variants and seeds must be unique')
@@ -86,7 +90,7 @@ def main():
     jobs = [(variant, seed, output / variant / ('seed_' + str(seed)))
             for variant in args.variants for seed in args.seeds]
     if not args.run:
-        print(json.dumps([{'variant': v, 'seed': s, 'argv': command(v, s, dataset, p)}
+        print(json.dumps([{'variant': v, 'seed': s, 'argv': command(v, s, dataset, p, args.group_exact_duplicates)}
                           for v, s, p in jobs], indent=2))
         return
     if dataset is not None and not dataset.is_file():
@@ -98,7 +102,7 @@ def main():
                 'dataset': str(dataset) if dataset is not None else None,
                 'dataset_source': 'override' if dataset is not None else 'ABIDE configuration',
                 'selection_metric': 'validation_auc_only',
-                'jobs': [{'variant': v, 'seed': s, 'argv': command(v, s, dataset, p)}
+                'jobs': [{'variant': v, 'seed': s, 'argv': command(v, s, dataset, p, args.group_exact_duplicates)}
                          for v, s, p in jobs]}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     env = dict(os.environ, WANDB_MODE='disabled', PYTHONUNBUFFERED='1')
@@ -108,7 +112,7 @@ def main():
         destination.mkdir(parents=True, exist_ok=False)
         log_path = destination / 'console.log'
         with log_path.open('w', encoding='utf-8') as log:
-            completed = subprocess.run(command(variant, seed, dataset, destination),
+            completed = subprocess.run(command(variant, seed, dataset, destination, args.group_exact_duplicates),
                                        cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)
         if completed.returncode:
             raise RuntimeError('Training failed; see ' + str(log_path))

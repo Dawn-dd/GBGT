@@ -135,6 +135,10 @@ class MWGBGT(nn.Module):
         first_linear = next(x for x in self.classifier.modules() if isinstance(x, nn.Linear))
         dimension = first_linear.in_features
         self.feature_dimension = dimension
+        # Inspired by BrainHGT's normalized community representations. Normalize
+        # each window independently, never across subjects or time windows.
+        self.window_norm = (nn.LayerNorm(dimension) if m.get('window_layer_norm', False)
+                            else nn.Identity())
         self.encoder.fc = nn.Identity()
         self.full_series, self.fixed_granules = full_series, fixed_granules
         self.ratio, self.count = (1., 1) if full_series else (ratio, count)
@@ -206,6 +210,7 @@ class MWGBGT(nn.Module):
         z, q = torch.cat(outputs), torch.cat(all_q)
         normalized = self.scaler(q) if self.fusion.mode == "structure" else q
         window_valid = torch.stack([torch.stack([w["valid_nodes"].any() for w in r]) for r in records])
+        z = self.window_norm(z) * window_valid.unsqueeze(-1)
         fused, weights = self.fusion(z, normalized, window_valid)
         return {"logits": self.classifier(fused), "weights": weights, "q": q,
                 "window_valid": window_valid,
@@ -252,6 +257,7 @@ class MWGBGT(nn.Module):
         z = torch.cat(features).reshape(len(records), self.count, -1)
         q = torch.cat([w['q'] for w in flat]).reshape(len(records), self.count, 3).to(device)
         valid_counts = torch.cat([w['valid_nodes'].sum(-1) for w in flat]).reshape(len(records), self.count).to(device)
+        z = self.window_norm(z) * (valid_counts > 0).unsqueeze(-1)
         normalized = self.scaler(q) if self.fusion.mode == 'structure' else q
         fused, weights = self.fusion(z, normalized, valid_counts > 0)
         return {'logits': self.classifier(fused), 'weights': weights, 'q': q,

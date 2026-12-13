@@ -12,6 +12,8 @@ from tools import run_mwgbgt_comparison as runner
 
 @pytest.mark.parametrize('variant,key,value', [('mean', 'fusion', 'mean'),
                                              ('full', 'full_series', True),
+                                             ('dec16', 'dec_hidden_size', 16),
+                                             ('norm', 'window_layer_norm', True),
                                              ('long_window', 'window_ratio', .7)])
 def test_comparison_changes_only_declared_factor(variant, key, value):
     with initialize_config_dir(version_base=None, config_dir=str(Path('alter/conf').resolve())):
@@ -46,6 +48,16 @@ def test_default_command_preserves_abide_path():
         original = compose(config_name='config', overrides=['model=mwgbgt', 'dataset=ABIDE'])
         cfg = compose(config_name='config', overrides=argv[3:])
     assert cfg.dataset.path == original.dataset.path
+
+
+def test_grouped_comparison_keeps_original_path_and_all_batches():
+    argv = command('norm', 2, None, Path('/tmp/results'), grouped=True)
+    with initialize_config_dir(version_base=None, config_dir=str(Path('alter/conf').resolve())):
+        cfg = compose(config_name='config', overrides=argv[3:])
+        original = compose(config_name='config', overrides=['dataset=ABIDE'])
+    assert cfg.dataset.path == original.dataset.path
+    assert cfg.dataset.group_exact_duplicates and not cfg.dataset.drop_last
+    assert cfg.model.window_layer_norm
 
 
 def test_default_preview_does_not_inject_dataset_path(monkeypatch, capsys):

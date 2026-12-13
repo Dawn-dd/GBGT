@@ -1,0 +1,6 @@
+defaults:
+  - ABIDE
+  - _self_
+# Retain every record; move exact duplicates into the same split.
+group_exact_duplicates: true
+drop_last: false
