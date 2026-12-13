@@ -1,5 +1,9 @@
 # MWGBGT 模型
 
+当前对照方案见 [experiment_plan.md](experiment_plan.md)。运行
+`python -m tools.run_mwgbgt_comparison --run` 可依次比较原配置、平均融合和全序列输入；
+控制台仅输出每组最终验证结果，完整日志保存在结果目录。
+
 本目录仅包含模型。数据读取复用 `alter.dataset.dataset_factory`，训练复用 `alter.training.Train`，通过原项目 `python -m alter` 运行。本次提交不包含早期独立实验程序和本地数据。
 
 ## 调用接口

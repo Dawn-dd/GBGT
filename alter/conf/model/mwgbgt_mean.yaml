@@ -1,0 +1,5 @@
+defaults:
+  - mwgbgt
+  - _self_
+
+fusion: mean
