@@ -8,11 +8,11 @@ from alter.components.lr_scheduler import LRScheduler
 from alter.dataset.dataloader import init_dataloader, init_stratified_dataloader
 
 
-def test_named_preset_composes_and_drives_actual_scheduler():
+def test_explicit_horizon_composes_and_drives_actual_scheduler():
     config_dir = str(Path('alter/conf').resolve())
     with initialize_config_dir(version_base=None, config_dir=config_dir):
         baseline = compose(config_name='config', overrides=['model=mwgbgt'])
-        cfg = compose(config_name='config', overrides=['model=mwgbgt_decay30'])
+        cfg = compose(config_name='config', overrides=['model=mwgbgt', 'model.lr_decay_epochs=30'])
     model_cfg = OmegaConf.to_container(cfg.model)
     assert model_cfg.pop('lr_decay_epochs') == 30
     baseline_model = OmegaConf.to_container(baseline.model)

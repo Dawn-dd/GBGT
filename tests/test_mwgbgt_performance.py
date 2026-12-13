@@ -1,5 +1,4 @@
 import torch
-import pytest
 from omegaconf import OmegaConf
 from alter.models.MWGBGT import MWGBGT
 
@@ -9,10 +8,9 @@ def build(**options):
                                    'model': {'dyn_min_granule_size': 2, 'cpu_threads': 2, **options}}))
 
 
-@pytest.mark.parametrize('normalize', [False, True])
-def test_batched_matches_sequential_outputs_losses_and_gradients(normalize):
+def test_batched_matches_sequential_outputs_losses_and_gradients():
     torch.manual_seed(23)
-    model = build(window_layer_norm=normalize).eval()  # Disable dropout for equivalence.
+    model = build().eval()  # Disable dropout for equivalence.
     x = torch.randn(5, 12, 40)
     x[:2, 0] = 0  # Same masked pattern must support batching too.
     x[2, 2] = 1   # A different pattern goes into another compatible group.

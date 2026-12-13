@@ -20,11 +20,6 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 VARIANTS = {
     'baseline': 'mwgbgt',
-    'mean': 'mwgbgt_mean',
-    'full': 'mwgbgt_full',
-    'long_window': 'mwgbgt_long_window',
-    'dec16': 'mwgbgt_dec16',
-    'norm': 'mwgbgt_norm',
 }
 
 
@@ -74,7 +69,7 @@ def write_csv(path, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--variants', nargs='+', choices=VARIANTS,
-                        default=['baseline', 'mean', 'full'])
+                        default=['baseline'])
     parser.add_argument('--seeds', type=int, nargs='+', default=[0])
     parser.add_argument('--dataset', default=None,
                         help='Optional data path; by default use the original ABIDE configuration')

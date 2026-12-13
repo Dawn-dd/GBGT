@@ -1,7 +1,7 @@
 # MWGBGT 模型
 
 当前对照方案见 [experiment_plan.md](experiment_plan.md)。运行
-`python -m tools.run_mwgbgt_comparison --run` 可依次比较原配置、平均融合和全序列输入；
+`python -m tools.run_mwgbgt_comparison --run` 仅运行原始 MWGBGT；使用 --seeds 0 1 2 可重复多个 seed；
 控制台仅输出每组最终验证结果，完整日志保存在结果目录。
 
 本目录仅包含模型。数据读取复用 `alter.dataset.dataset_factory`，训练复用 `alter.training.Train`，通过原项目 `python -m alter` 运行。本次提交不包含早期独立实验程序和本地数据。
@@ -24,7 +24,7 @@ loss = classification_loss(logits, labels) + cfg.model.dec_loss_weight * model.l
 默认 `model.constant_roi_policy=mask`，直接使用原始数据，保留所有记录（也不会去重）：
 
 ```bash
-WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false
+WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE_grouped seed=0 preprocess.continus=false dataset.drop_last=false
 ```
 
 各窗口独立检测方差小于 `1e-6` 的 ROI，相关矩阵对应行列置零并保留有效性掩码。粒球仅在有效 ROI 上构建；无效 ROI 不进入注意力、DEC 聚合与聚类损失。粒球比例以有效 ROI 数作为分母，统计量仅在有有效 ROI 的训练窗口上拟合。DEC 的固定尺寸输入使用零占位，不改变 ROI 特征坐标。有效 ROI 的数量和窗口有效性可从 `return_features=True` 返回值获取。
@@ -83,7 +83,7 @@ ADHD/ADNI 分别使用 `dataset=ADHD`、`dataset=ADNI`。保持原 loader 的 NP
 这恢复原始超参数，不回退代码，不能声称精确复现历史验证 AUC 0.7630。
 
 ```bash
-WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false dataset.drop_last=false
+WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE_grouped seed=0 preprocess.continus=false dataset.drop_last=false
 ```
 
 MWGBGT 使用固定 `loss_reference_batch_size=16`，不随实际批大小改变。
@@ -94,27 +94,9 @@ MWGBGT 使用固定 `loss_reference_batch_size=16`，不随实际批大小改变
 验证和测试仍报告每样本平均交叉熵。其他模型原有的损失接口保持不变。
 此修复保证目标权重一致，不代表不同批大小的优化轨迹相同，也不保证提高 AUC。
 
-### 学习率周期设置
+### 学习率与训练修复
 
-为避免漏加学习率参数，提供独立配置 `model=mwgbgt_decay30`。它继承
-`mwgbgt` 的全部模型参数，仅设置 `lr_decay_epochs=30`。优化器中显式的
-非空 `decay_epochs` 优先于该预设；原 `model=mwgbgt` 默认保持原周期。
-
-```bash
-WANDB_MODE=disabled python -m alter model=mwgbgt_decay30 dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false dataset.drop_last=false
-```
-
-默认参数下，第 0 轮结束 LR 约 `9.975e-05`，第 9 轮约 `7.750e-05`，
-第 29 轮达到 `1e-05`。以相同 seed、数据划分和 drop_last 设置的 `mwgbgt`
-为对照，根据验证集结果评估；未完成真实多种子实验前不声称改善泛化。
-
-`optimizer.0.lr_scheduler.decay_epochs=null` 保留原衰减周期；设为 `30` 时，余弦学习率在第 30 轮结束达到目标值，随后保持目标值，不会重新上升。最大训练轮数和早停独立控制。此项是待验证的实验选项，不是已证实能提高 AUC 的修复。
-
-```bash
-WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false dataset.drop_last=false optimizer.0.lr_scheduler.decay_epochs=30
-```
-
-对照实验保持其余参数相同，只把 `decay_epochs` 改为 `null`。两组都使用 `dataset.drop_last=false`，确保每轮使用全部训练记录。调度步数现按实际 DataLoader 批次数计算；此前 `drop_last=true` 时仍向上取整，导致计划步数偏大。日志新增 Val Loss 供诊断，检查点和早停仍仅依据 Val AUC。不要根据测试集逐轮最高值选择配置。
+保留原学习率周期；调度步数按实际 DataLoader 批次数计算。检查点和早停仍仅依据验证 AUC。未采用的短周期独立配置已移除。
 
 速度检查：`python -m tools.benchmark_mwgbgt`。该脚本只测 CPU 上缓存预热后的推理时间，不代表 GPU 训练时间或模型分类性能。
 

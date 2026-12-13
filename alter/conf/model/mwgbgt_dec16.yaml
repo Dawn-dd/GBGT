@@ -1,5 +1,0 @@
-# Single-factor capacity experiment; original mwgbgt remains unchanged.
-defaults:
-  - mwgbgt
-  - _self_
-dec_hidden_size: 16
