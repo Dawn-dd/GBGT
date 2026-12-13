@@ -39,6 +39,23 @@ def test_selection_ignores_test_metrics_and_uses_first_tie():
     assert grouped['val_auc_std'] == pytest.approx(.141421356)
 
 
+def test_default_command_preserves_abide_path():
+    argv = command('baseline', 1, None, Path('/tmp/results'))
+    assert not any(x.startswith('dataset.path=') for x in argv)
+    with initialize_config_dir(version_base=None, config_dir=str(Path('alter/conf').resolve())):
+        original = compose(config_name='config', overrides=['model=mwgbgt', 'dataset=ABIDE'])
+        cfg = compose(config_name='config', overrides=argv[3:])
+    assert cfg.dataset.path == original.dataset.path
+
+
+def test_default_preview_does_not_inject_dataset_path(monkeypatch, capsys):
+    monkeypatch.setattr('sys.argv', ['runner', '--variants', 'baseline', '--seeds', '1', '2'])
+    runner.main()
+    jobs = json.loads(capsys.readouterr().out)
+    assert [job['seed'] for job in jobs] == [1, 2]
+    assert all(not any(arg.startswith('dataset.path=') for arg in job['argv']) for job in jobs)
+
+
 @pytest.mark.parametrize('fail', [False, True])
 def test_runner_writes_separate_artifacts_and_stops_on_failure(tmp_path, monkeypatch, fail):
     dataset = tmp_path / 'data.npy'

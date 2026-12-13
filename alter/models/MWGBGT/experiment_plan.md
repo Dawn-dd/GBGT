@@ -34,7 +34,7 @@ Run the three variants at seed 0:
 python -m tools.run_mwgbgt_comparison --run
 ```
 
-The runner uses `alter/abide.npy` by default. For another path, pass
+The runner uses the original ABIDE configuration without overriding `dataset.path`. For another path, pass
 `--dataset /path/to/abide.npy`. Without `--run`, it only prints planned commands.
 It launches jobs sequentially, sets WANDB_MODE=disabled, writes full training
 logs to each job's console.log, and prints only the validation result when a job

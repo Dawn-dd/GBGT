@@ -28,7 +28,9 @@ VARIANTS = {
 
 def command(variant, seed, dataset, output):
     return [sys.executable, '-m', 'alter', 'model=' + VARIANTS[variant],
-            'dataset=ABIDE', 'dataset.path=' + json.dumps(dataset.as_posix(), ensure_ascii=False),
+            'dataset=ABIDE',
+            *(['dataset.path=' + json.dumps(dataset.as_posix(), ensure_ascii=False)]
+              if dataset is not None else []),
             'seed=' + str(seed), 'repeat_time=1', 'preprocess.continus=false',
             'dataset.drop_last=false', 'model.progress_every=0',
             'log_path=' + json.dumps(output.as_posix(), ensure_ascii=False),
@@ -72,13 +74,14 @@ def main():
     parser.add_argument('--variants', nargs='+', choices=VARIANTS,
                         default=['baseline', 'mean', 'full'])
     parser.add_argument('--seeds', type=int, nargs='+', default=[0])
-    parser.add_argument('--dataset', default='alter/abide.npy')
+    parser.add_argument('--dataset', default=None,
+                        help='Optional data path; by default use the original ABIDE configuration')
     parser.add_argument('--output', default='result/mwgbgt_comparison')
     parser.add_argument('--run', action='store_true')
     args = parser.parse_args()
     if len(set(args.variants)) != len(args.variants) or len(set(args.seeds)) != len(args.seeds):
         parser.error('Variants and seeds must be unique')
-    dataset = Path(args.dataset).resolve()
+    dataset = Path(args.dataset).resolve() if args.dataset is not None else None
     output = Path(args.output).resolve() / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     jobs = [(variant, seed, output / variant / ('seed_' + str(seed)))
             for variant in args.variants for seed in args.seeds]
@@ -86,13 +89,15 @@ def main():
         print(json.dumps([{'variant': v, 'seed': s, 'argv': command(v, s, dataset, p)}
                           for v, s, p in jobs], indent=2))
         return
-    if not dataset.is_file():
+    if dataset is not None and not dataset.is_file():
         parser.error('Dataset does not exist: ' + str(dataset))
     output.mkdir(parents=True, exist_ok=False)
     revision = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=str(ROOT),
                               capture_output=True, text=True)
     manifest = {'revision': revision.stdout.strip() if revision.returncode == 0 else None,
-                'dataset': str(dataset), 'selection_metric': 'validation_auc_only',
+                'dataset': str(dataset) if dataset is not None else None,
+                'dataset_source': 'override' if dataset is not None else 'ABIDE configuration',
+                'selection_metric': 'validation_auc_only',
                 'jobs': [{'variant': v, 'seed': s, 'argv': command(v, s, dataset, p)}
                          for v, s, p in jobs]}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
