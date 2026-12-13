@@ -72,6 +72,16 @@ ADHD/ADNI 分别使用 `dataset=ADHD`、`dataset=ADNI`。保持原 loader 的 NP
 
 ### 损失尺度修复
 
+当前推荐基线为 `model=mwgbgt`：DEC 宽度 32、分类器隐藏宽度 256、
+分类器 dropout 0、读出 dropout 0.3、注意力 dropout 0.1；
+默认 Adam 学习率 1e-4、权重衰减 1e-4、标签平滑 0、200 轮余弦周期。
+保留数值/损失修复、静默批次进度、验证集早停和最佳权重保存。
+这恢复原始超参数，不回退代码，不能声称精确复现历史验证 AUC 0.7630。
+
+```bash
+WANDB_MODE=disabled python -m alter model=mwgbgt dataset=ABIDE dataset.path=alter/abide.npy seed=0 preprocess.continus=false dataset.drop_last=false
+```
+
 MWGBGT 使用固定 `loss_reference_batch_size=16`，不随实际批大小改变。
 日志中的训练损失为 `CE_mean + dec_loss_weight / 16 * DEC_mean`；
 反向传播使用上述损失乘以 16。这样默认权重下，16 样本批次与原公式

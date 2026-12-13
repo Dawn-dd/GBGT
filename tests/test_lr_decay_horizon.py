@@ -15,7 +15,9 @@ def test_named_preset_composes_and_drives_actual_scheduler():
         cfg = compose(config_name='config', overrides=['model=mwgbgt_decay30'])
     model_cfg = OmegaConf.to_container(cfg.model)
     assert model_cfg.pop('lr_decay_epochs') == 30
-    assert model_cfg == OmegaConf.to_container(baseline.model)
+    baseline_model = OmegaConf.to_container(baseline.model)
+    assert baseline_model.pop('lr_decay_epochs') is None
+    assert model_cfg == baseline_model
     with open_dict(cfg):
         cfg.steps_per_epoch = 45
         cfg.total_steps = 9000

@@ -1,5 +1,13 @@
 # Dimension-dependent GBGT defaults are built in MWGBGT.__init__.
 name: MWGBGT
+# Original architecture and regularization (no compact-model overrides).
+dec_hidden_size: 32
+classifier_hidden_size: 256
+classifier_dropout: 0.0
+head_dropout: 0.3
+lim_dropout: 0.1
+# Use the optimizer's original full-duration schedule.
+lr_decay_epochs: null
 constant_roi_policy: mask
 fusion: structure
 windows: 3
