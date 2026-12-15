@@ -1,5 +1,7 @@
 # Dimension-dependent GBGT defaults are built in MWGBGT.__init__.
 name: MWGBGT
+train_only_scaling: true
+test_best_only: true
 # Original architecture and regularization (no compact-model overrides).
 dec_hidden_size: 32
 classifier_hidden_size: 256

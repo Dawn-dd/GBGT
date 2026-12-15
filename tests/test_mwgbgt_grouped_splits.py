@@ -45,3 +45,23 @@ def test_loader_grouping_keeps_ids_labels_and_all_samples_aligned():
     assert set(owners) == set(range(40))
     assert owners[0] == owners[30]
     assert cfg.steps_per_epoch == len(loaders[0])
+
+
+def test_scaling_ignores_held_out_values():
+    cfg = OmegaConf.create({'seed': 0, 'model': {'train_only_scaling': True},
+                           'dataset': {'train_set': .7, 'val_set': .1,
+                                       'batch_size': 8, 'drop_last': False,
+                                       'group_exact_duplicates': True},
+                           'datasz': {'percentage': 1.}, 'training': {'epochs': 2}})
+    x = torch.arange(240).reshape(40, 2, 3).float()
+    def split():
+        return init_stratified_dataloader(cfg, x, torch.zeros(40, 2, 2),
+                                          torch.arange(40) % 2, np.zeros(40))
+    train, val, test = split()
+    scaled, _, _, ids = train.dataset.tensors
+    mean, std = x[ids].mean(), x[ids].std(unbiased=False)
+    for loader in (train, val, test):
+        series, _, _, indices = loader.dataset.tensors
+        torch.testing.assert_close(series, (x[indices] - mean) / std)
+    x[test.dataset.tensors[3]] += 10000
+    torch.testing.assert_close(split()[0].dataset.tensors[0], scaled)

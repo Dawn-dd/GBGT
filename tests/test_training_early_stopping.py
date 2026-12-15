@@ -13,18 +13,21 @@ from alter.utils import accuracy
 
 
 @pytest.mark.parametrize('patience,expected_epochs', [(2, 4), (0, 6)])
-def test_stopping_uses_validation_and_restores_best(tmp_path, monkeypatch, patience, expected_epochs):
+@pytest.mark.parametrize('test_once', [True, False])
+def test_stopping_uses_validation_and_restores_best(tmp_path, monkeypatch, patience, expected_epochs, test_once):
     monkeypatch.setattr('alter.training.training.wandb.log', lambda *a, **k: None)
     model = torch.nn.Linear(1, 1, bias=False)
     cfg = OmegaConf.create({
         'training': {'epochs': 6}, 'total_steps': 6,
         'log_path': str(tmp_path), 'unique_id': 'run', 'save_learnable_graph': False,
-        'model': {'early_stopping_patience': patience, 'progress_every': 0}, 'dataset': {},
+        'model': {'early_stopping_patience': patience, 'progress_every': 0,
+                  'test_best_only': test_once}, 'dataset': {},
     })
     loaders = [object(), object(), object()]
     trainer = Train(cfg, model, [None], [SimpleNamespace(lr=1e-4)], loaders, logging.getLogger('test'))
     val_auc = [.6, .7, .69, .68, .67, .66]
     calls = []
+    tested_weights = []
 
     def train_epoch(*args):
         calls.append(1)
@@ -34,6 +37,8 @@ def test_stopping_uses_validation_and_restores_best(tmp_path, monkeypatch, patie
         trainer.train_accuracy.update_with_weight(100., 1)
 
     def evaluate(loader, loss_meter, acc_meter):
+        if loader is loaders[2]:
+            tested_weights.append(model.weight.item())
         loss_meter.update_with_weight(.8, 1)
         acc_meter.update_with_weight(60., 1)
         # Test AUC improves every epoch; it must not affect stopping or selection.
@@ -50,6 +55,9 @@ def test_stopping_uses_validation_and_restores_best(tmp_path, monkeypatch, patie
         assert saved['weight'].item() == 2.
     history = np.load(tmp_path / 'run/training_process.npy', allow_pickle=True)
     assert len(history) == expected_epochs
+    assert tested_weights == ([2.] if test_once else list(range(1, expected_epochs + 1)))
+    assert [row['Epoch'] for row in history if 'Test AUC' in row] == (
+        [1] if test_once else list(range(expected_epochs)))
 
 
 def test_accuracy_matches_manual_count():

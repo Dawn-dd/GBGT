@@ -18,6 +18,13 @@ class StandardScaler:
         return (data * self.std) + self.mean
 
 
+def prepare_series(cfg, series):
+    # MWGBGT defers scaling until duplicate grouping and splitting are complete.
+    if cfg.get('model', {}).get('train_only_scaling', False):
+        return series
+    return StandardScaler(mean=np.mean(series), std=np.std(series)).transform(series)
+
+
 def reduce_sample_size(config: DictConfig, *args):
     sz = args[0].shape[0]
     used_sz = int(sz * config.datasz.percentage)

@@ -1,6 +1,6 @@
 import numpy as np
 import torch
-from .preprocess import StandardScaler
+from .preprocess import prepare_series
 from omegaconf import DictConfig, open_dict
 
 def load_adni_data(cfg: DictConfig):
@@ -16,8 +16,7 @@ def load_adni_data(cfg: DictConfig):
     site = data.get('site', np.zeros(len(labels)))
     
     # 标准化时间序列
-    scaler = StandardScaler(mean=np.mean(final_timeseires), std=np.std(final_timeseires))
-    final_timeseires = scaler.transform(final_timeseires)
+    final_timeseires = prepare_series(cfg, final_timeseires)
     
     # 转换为PyTorch张量
     final_timeseires, final_pearson, labels = [torch.from_numpy(data).float() 
@@ -26,6 +25,6 @@ def load_adni_data(cfg: DictConfig):
     # 更新配置
     with open_dict(cfg):
         cfg.dataset.node_sz, cfg.dataset.node_feature_sz = final_pearson.shape[1:]
-        cfg.dataset.timeseries_sz = final_timeseires.shape[2]
+        cfg.dataset.timeseries_sz = final_timeseires.shape[1] if final_timeseires.shape[2] == cfg.dataset.node_sz else final_timeseires.shape[2]
     
     return final_timeseires, final_pearson, labels, site

@@ -8,6 +8,13 @@ import torch.nn.functional as F
 import hashlib
 
 
+def _training_stats(series):
+    std, mean = torch.std_mean(series, unbiased=False)
+    if not torch.isfinite(std) or std <= 0:
+        raise ValueError('Training series must have finite, nonzero standard deviation')
+    return mean, std
+
+
 def group_exact_series(series, split_indices):
     """Keep identical series together, retaining every row and its original ID.
 
@@ -59,6 +66,10 @@ def init_dataloader(cfg: DictConfig,
     train_dataset, val_dataset, test_dataset = utils.random_split(
         dataset, [train_length, val_length, test_length],
         generator=torch.Generator().manual_seed(cfg.get('seed', 42)))
+    if cfg.get('model', {}).get('train_only_scaling', False):
+        mean, std = _training_stats(dataset.tensors[0][train_dataset.indices])
+        # All three Subsets reference this same TensorDataset.
+        dataset.tensors = ((dataset.tensors[0] - mean) / std, *dataset.tensors[1:])
     train_dataloader = utils.DataLoader(
         train_dataset, batch_size=cfg.dataset.batch_size, shuffle=True, drop_last=cfg.dataset.drop_last)
 
@@ -126,6 +137,11 @@ def init_stratified_dataloader(cfg: DictConfig,
             final_timeseires[indices_val], final_pearson[indices_val], labels[indices_val])
         final_timeseires_test, final_pearson_test, labels_test = (
             final_timeseires[indices_test], final_pearson[indices_test], labels[indices_test])
+
+    if cfg.get('model', {}).get('train_only_scaling', False):
+        mean, std = _training_stats(final_timeseires_train)
+        for split in (final_timeseires_train, final_timeseires_val, final_timeseires_test):
+            split.sub_(mean).div_(std)
 
     train_dataset = utils.TensorDataset(
         final_timeseires_train,

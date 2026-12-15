@@ -1,6 +1,6 @@
 import numpy as np
 import torch
-from .preprocess import StandardScaler
+from .preprocess import prepare_series
 from omegaconf import DictConfig, open_dict
 
 
@@ -12,10 +12,7 @@ def load_abide_data(cfg: DictConfig):
     labels = data["label"]
     site = data['site']
 
-    scaler = StandardScaler(mean=np.mean(
-        final_timeseires), std=np.std(final_timeseires))
-
-    final_timeseires = scaler.transform(final_timeseires)
+    final_timeseires = prepare_series(cfg, final_timeseires)
 
     final_timeseires, final_pearson, labels = [torch.from_numpy(
         data).float() for data in (final_timeseires, final_pearson, labels)]

@@ -3,6 +3,26 @@ from omegaconf import OmegaConf
 from alter.models.MWGBGT import MWGBGT
 
 
+def test_shared_settings_match_dynamic_gbgt():
+    from hydra import compose, initialize_config_dir
+    from pathlib import Path
+    from alter.models.MWGBGT.model import make_config
+
+    with initialize_config_dir(version_base=None, config_dir=str(Path('alter/conf').resolve())):
+        reference = compose(config_name='config', overrides=['model=gbgt_hypergranular_dynamic'])
+        current = compose(config_name='config', overrides=['model=mwgbgt'])
+    assert current.optimizer == reference.optimizer
+    assert current.training == reference.training
+    model = OmegaConf.merge(make_config(200, 2), current).model
+    for key in ('dyn_method', 'dyn_homogeneity_threshold', 'dyn_max_split_depth',
+                'dyn_min_granule_size', 'dyn_corr_threshold', 'dyn_use_timeseries',
+                'max_granules', 'granular_walk_length', 'pooling', 'pooling_output_dim',
+                'lim_dropout', 'head_dropout', 'dim_reduction_dim', 'orthogonal',
+                'freeze_center', 'project_assignment', 'use_lim_dual_attention',
+                'use_cross_attention'):
+        assert model[key] == reference.model[key], key
+
+
 def test_compact_model_retains_masked_samples_and_has_finite_gradients():
     def build(**options):
         return MWGBGT(OmegaConf.create({

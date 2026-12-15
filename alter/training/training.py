@@ -42,7 +42,10 @@ class Train:
         self.train_loss_fn = self.loss_fn
         if cfg.training.get('balance_classes', False):
             # Count one-hot labels once, before mixup. Keep evaluation unweighted.
-            counts = self.train_dataloader.dataset.tensors[2].float().sum(dim=0)
+            train = self.train_dataloader.dataset
+            targets = (train.dataset.tensors[2][train.indices] if isinstance(train, utils.Subset)
+                       else train.tensors[2])
+            counts = targets.float().sum(dim=0)
             if counts.ndim != 1 or (counts <= 0).any():
                 raise ValueError('Class balancing requires every class in the training split')
             weights = counts.sum() / (counts.numel() * counts)
@@ -178,10 +181,9 @@ class Train:
         if self.num_classes == 2:
             auc = roc_auc_score(labels, result[:, 1])
         else:
-            try:
-                auc = roc_auc_score(labels, result, multi_class='ovr', average='macro')
-            except ValueError:
-                auc = 0.0
+            if np.unique(labels).size != self.num_classes:
+                raise ValueError('Macro AUC requires all classes in the evaluation split')
+            auc = roc_auc_score(labels, result, multi_class='ovr', average='macro')
 
         preds = result.argmax(axis=1)
         metric = precision_recall_fscore_support(
@@ -230,12 +232,20 @@ class Train:
 
         torch.save(self.model.state_dict(), self.save_path/"model.pt")
 
+    def _test_metrics(self):
+        result = self.test_per_epoch(self.test_dataloader, self.test_loss, self.test_accuracy)
+        return {
+            'Test Loss': self.test_loss.avg, 'Test Accuracy': self.test_accuracy.avg,
+            'Test AUC': result[0], 'Test Sensitivity': result[-1], 'Test Specificity': result[-2],
+            'macro F1': result[3], 'macro recall': result[2], 'macro precision': result[1],
+        }
+
     def train(self):
+        test_best_only = self.config.model.get('test_best_only', False)
         training_process = []
         self.current_step = 0
         best_val_auc = float('-inf')
-        best_test_result = None
-        best_test_accuracy = 0.0
+        best_metrics = None
         best_epoch = 0
         best_model_state = None
         epochs_without_improvement = 0
@@ -261,44 +271,28 @@ class Train:
             val_result = self.test_per_epoch(self.val_dataloader,
                                              self.val_loss, self.val_accuracy)
 
-            if self.config.model.get('progress_every', 0):
-                self.logger.info('Epoch %s/%s: test evaluation started', epoch+1, self.epochs)
-            test_result = self.test_per_epoch(self.test_dataloader,
-                                              self.test_loss, self.test_accuracy)
-
-            self.logger.info(" | ".join([
-                f'Epoch[{epoch}/{self.epochs}]',
-                f'Train Loss:{self.train_loss.avg: .3f}',
-                f'Train Accuracy:{self.train_accuracy.avg: .3f}%',
-                f'Val Loss:{self.val_loss.avg: .3f}',
-                f'Test Loss:{self.test_loss.avg: .3f}',
-                f'Test Accuracy:{self.test_accuracy.avg: .3f}%',
-                f'Val AUC:{val_result[0]:.4f}',
-                f'Test AUC:{test_result[0]:.4f}',
-                f'Test Sen:{test_result[-1]:.4f}',
-                f'Test Spe:{test_result[-2]:.4f}',
-                f'LR:{self.lr_schedulers[0].lr:.3e}'
-            ]))
-
-            wandb.log({
-                "Train Loss": self.train_loss.avg,
-                "Train Accuracy": self.train_accuracy.avg,
-                "Test Loss": self.test_loss.avg,
-                "Test Accuracy": self.test_accuracy.avg,
-                "Val AUC": val_result[0],
-                "Test AUC": test_result[0],
-                'Test Sensitivity': test_result[-1],
-                'Test Specificity': test_result[-2],
-                'micro F1': test_result[-4],
-                'micro recall': test_result[-5],
-                'micro precision': test_result[-6],
-            })
+            metrics = {
+                'Train Loss': self.train_loss.avg, 'Train Accuracy': self.train_accuracy.avg,
+                'Val Loss': self.val_loss.avg, 'Val Accuracy': self.val_accuracy.avg,
+                'Val AUC': val_result[0],
+            }
+            if not test_best_only:
+                metrics.update(self._test_metrics())
+            fields = [f'Epoch[{epoch}/{self.epochs}]']
+            for key, value in metrics.items():
+                if key.endswith('Accuracy'):
+                    fields.append(f'{key}:{value: .3f}%')
+                elif not key.startswith('macro'):
+                    fields.append(f'{key}:{value:.4f}')
+            fields.append(f'LR:{self.lr_schedulers[0].lr:.3e}')
+            self.logger.info(' | '.join(fields))
+            wandb.log(metrics)
+            training_process.append({'Epoch': epoch, **metrics})
 
             # Track best model by val AUC
             if val_result[0] > best_val_auc:
                 best_val_auc = val_result[0]
-                best_test_result = test_result
-                best_test_accuracy = self.test_accuracy.avg
+                best_metrics = training_process[-1]
                 best_epoch = epoch
                 best_model_state = {k: v.cpu().clone() for k, v in self.model.state_dict().items()}
                 epochs_without_improvement = 0
@@ -308,37 +302,23 @@ class Train:
             else:
                 epochs_without_improvement += 1
 
-            training_process.append({
-                "Epoch": epoch,
-                "Train Loss": self.train_loss.avg,
-                "Train Accuracy": self.train_accuracy.avg,
-                "Test Loss": self.test_loss.avg,
-                "Test Accuracy": self.test_accuracy.avg,
-                "Test AUC": test_result[0],
-                'Test Sensitivity': test_result[-1],
-                'Test Specificity': test_result[-2],
-                'micro F1': test_result[-4],
-                'micro recall': test_result[-5],
-                'micro precision': test_result[-6],
-                "Val AUC": val_result[0],
-                "Val Loss": self.val_loss.avg,
-            })
-
             if (self.early_stopping_patience > 0
                     and epochs_without_improvement >= self.early_stopping_patience):
                 self.logger.info('Early stopping at epoch %s: validation AUC has not improved for %s epochs',
                                  epoch, self.early_stopping_patience)
                 break
 
-        # Report best result
-        if best_test_result is not None:
-            self.logger.info(f'Best Epoch[{best_epoch}] | Val AUC:{best_val_auc:.4f} | '
-                             f'Test Accuracy:{best_test_accuracy:.3f}% | '
-                             f'Test AUC:{best_test_result[0]:.4f} | '
-                             f'Test Sen:{best_test_result[-1]:.4f} | '
-                             f'Test Spe:{best_test_result[-2]:.4f}')
-            # Restore best model
+        if best_metrics is not None:
             self.model.load_state_dict(best_model_state)
+            if test_best_only:
+                test_metrics = self._test_metrics()
+                best_metrics.update(test_metrics)
+                wandb.log({'Best Epoch': best_epoch, **test_metrics})
+            self.logger.info(f'Best Epoch[{best_epoch}] | Val AUC:{best_val_auc:.4f} | '
+                             f"Test Accuracy:{best_metrics['Test Accuracy']:.3f}% | "
+                             f"Test AUC:{best_metrics['Test AUC']:.4f} | "
+                             f"Test Sen:{best_metrics['Test Sensitivity']:.4f} | "
+                             f"Test Spe:{best_metrics['Test Specificity']:.4f}")
 
         if self.save_learnable_graph:
             self.generate_save_learnable_matrix()
