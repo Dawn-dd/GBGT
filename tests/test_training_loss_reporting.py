@@ -42,3 +42,29 @@ def test_reported_cross_entropy_is_sample_mean(batch_size):
     offset = torch.zeros(2, requires_grad=True)
     torch.nn.functional.cross_entropy(x[start:] + offset, labels[start:], reduction='sum').backward()
     torch.testing.assert_close(model.offset.grad, offset.grad)
+
+
+def test_balance_uses_training_counts_only_and_keeps_eval_unweighted():
+    def loader(ids):
+        y = torch.nn.functional.one_hot(torch.tensor(ids), 4).float()
+        data = torch.zeros(len(ids), 4)
+        return DataLoader(TensorDataset(data, data, y, torch.arange(len(ids))), batch_size=8)
+
+    train = loader([0, 1, 2, 2, 3, 3, 3, 3])
+    val = loader([0, 1, 2, 3])
+    cfg = OmegaConf.create({'training': {'epochs': 1, 'balance_classes': True},
+                           'total_steps': 1, 'log_path': '.', 'unique_id': 'unused',
+                           'save_learnable_graph': False, 'dataset': {'num_classes': 4},
+                           'model': {}, 'preprocess': {'continus': False}})
+    model = FixedLogits()
+    model.offset = torch.nn.Parameter(torch.zeros(4))
+    trainer = Train(cfg, model, [], [], [train, val, val], logging.getLogger('test'))
+    torch.testing.assert_close(trainer.train_loss_fn.weight, torch.tensor([2., 2., 1., .5]))
+    assert trainer.loss_fn.weight is None
+    trainer.current_step = 0
+    trainer.train_per_epoch(torch.optim.SGD(model.parameters(), lr=0.),
+                            SimpleNamespace(update=lambda **kwargs: None))
+    torch.testing.assert_close(model.offset.grad, torch.zeros(4))
+    # Predicting only class zero gives macro specificity .75 and sensitivity .25.
+    result = trainer.test_per_epoch(val, TotalMeter(), TotalMeter())
+    assert result[-2:] == pytest.approx([.75, .25])

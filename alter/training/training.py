@@ -1,10 +1,10 @@
-from alter.utils import accuracy, TotalMeter, count_params, isfloat
+from alter.utils import accuracy, TotalMeter, count_params
 import torch
 import numpy as np
 from pathlib import Path
 import torch.nn.functional as F
 from sklearn.metrics import roc_auc_score
-from sklearn.metrics import precision_recall_fscore_support, classification_report
+from sklearn.metrics import precision_recall_fscore_support, confusion_matrix
 from alter.utils import continus_mixup_data
 import wandb
 from omegaconf import DictConfig
@@ -39,6 +39,15 @@ class Train:
         self.lr_schedulers = lr_schedulers
         label_smoothing = getattr(cfg.training, 'label_smoothing', 0.0)
         self.loss_fn = torch.nn.CrossEntropyLoss(reduction='sum', label_smoothing=label_smoothing)
+        self.train_loss_fn = self.loss_fn
+        if cfg.training.get('balance_classes', False):
+            # Count one-hot labels once, before mixup. Keep evaluation unweighted.
+            counts = self.train_dataloader.dataset.tensors[2].float().sum(dim=0)
+            if counts.ndim != 1 or (counts <= 0).any():
+                raise ValueError('Class balancing requires every class in the training split')
+            weights = counts.sum() / (counts.numel() * counts)
+            self.train_loss_fn = torch.nn.CrossEntropyLoss(
+                weight=weights.to(self.device), reduction='sum', label_smoothing=label_smoothing)
         self.loss_reference_batch_size = getattr(model, 'loss_reference_batch_size', None)
         if self.loss_reference_batch_size is not None and self.loss_reference_batch_size <= 0:
             raise ValueError('loss_reference_batch_size must be positive')
@@ -94,7 +103,7 @@ class Train:
                 assignments = []
 
             # 分类损失
-            cls_loss = self.loss_fn(logits, label)
+            cls_loss = self.train_loss_fn(logits, label)
 
             # DEC 聚类损失 (仅支持该接口的模型)
             if hasattr(self.model, 'loss') and assignments:
@@ -178,17 +187,17 @@ class Train:
         metric = precision_recall_fscore_support(
             labels, preds, average='macro', zero_division=0)
 
-        report = classification_report(
-            labels, preds, output_dict=True, zero_division=0)
-
-        # Per-class recall (pad to at least 2 for logging compatibility)
-        recall = [0.0] * max(self.num_classes, 2)
-        for k in report:
-            if isfloat(k):
-                idx = int(float(k))
-                if idx < len(recall):
-                    recall[idx] = report[k]['recall']
-        return [auc] + list(metric) + recall[-2:]
+        # Binary: class 1 is positive. Multiclass: macro one-vs-rest rates.
+        cm = confusion_matrix(labels, preds, labels=np.arange(self.num_classes))
+        positives = cm.sum(axis=1)
+        negatives = cm.sum() - positives
+        tp = cm.diagonal()
+        tn = negatives - (cm.sum(axis=0) - tp)
+        sen = tp / positives.clip(min=1)
+        spe = tn / negatives.clip(min=1)
+        if self.num_classes == 2:
+            return [auc] + list(metric) + [spe[1], sen[1]]
+        return [auc] + list(metric) + [spe.mean(), sen.mean()]
 
     def generate_save_learnable_matrix(self):
 

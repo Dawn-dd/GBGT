@@ -81,6 +81,10 @@ def init_stratified_dataloader(cfg: DictConfig,
                                final_pearson: torch.tensor,
                                labels: torch.tensor,
                                stratified: np.array) -> List[utils.DataLoader]:
+    # ADHD/ADNI supply a constant placeholder when site metadata is absent.
+    # Keep historical splits reproducible unless duplicate grouping is enabled.
+    if cfg.dataset.get('group_exact_duplicates', False) and np.unique(stratified).size == 1:
+        stratified = labels.detach().cpu().numpy().reshape(-1)
     labels = F.one_hot(labels.to(torch.int64))
     length = final_timeseires.shape[0]
     train_length = int(length*cfg.dataset.train_set*cfg.datasz.percentage)
